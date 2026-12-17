@@ -19,6 +19,45 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Cache Debug Keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: oled-launcher-debug-keystore-v1
+
+      - name: Download Open-Source Fonts (Space Grotesk, JetBrains Mono, Newsreader)
+        run: |
+          python3 - << 'EOF'
+          import os, re, urllib.request
+
+          os.makedirs("app/src/main/assets/fonts", exist_ok=True)
+          specs = [
+              ("https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300&display=swap", "space_grotesk_light.ttf"),
+              ("https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500&display=swap", "space_grotesk_medium.ttf"),
+              ("https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400&display=swap", "jetbrains_mono_regular.ttf"),
+              ("https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@700&display=swap", "jetbrains_mono_bold.ttf"),
+              ("https://fonts.googleapis.com/css2?family=Newsreader:wght@400&display=swap", "editorial_serif.ttf"),
+          ]
+
+          for css_url, out_name in specs:
+              try:
+                  req = urllib.request.Request(css_url, headers={"User-Agent": "Mozilla/4.0"})
+                  css = urllib.request.urlopen(req, timeout=15).read().decode("utf-8", errors="ignore")
+                  urls = re.findall(r"url\((https://fonts\.gstatic\.com/[^)]+\.ttf)\)", css)
+                  if not urls:
+                      print(f"Skipping {out_name}: no TTF URL found")
+                      continue
+                  data = urllib.request.urlopen(urls[-1], timeout=15).read()
+                  if len(data) > 10000 and data[:4] in (b"\x00\x01\x00\x00", b"OTTO", b"true"):
+                      with open(os.path.join("app/src/main/assets/fonts", out_name), "wb") as f:
+                          f.write(data)
+                      print(f"Downloaded {out_name} ({len(data)} bytes)")
+                  else:
+                      print(f"Skipping {out_name}: invalid font header")
+              except Exception as e:
+                  print(f"Skipping {out_name}: {e}")
+          EOF
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -32,4 +71,3 @@ jobs:
         with:
           name: OLED-Launcher-APK
           path: app/build/outputs/apk/debug/app-debug.apk
-          
