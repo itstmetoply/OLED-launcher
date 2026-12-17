@@ -335,7 +335,7 @@ object UiKit {
         }
         val handle = View(context).apply {
             background = pillDrawable(context, Color.parseColor("#343434"))
-            layoutParams = LinearLayout.LayoutParams(dp(context, 42), dp(4))
+            layoutParams = LinearLayout.LayoutParams(dp(context, 42), dp(context, 4))
         }
         handleZone.addView(handle)
 
