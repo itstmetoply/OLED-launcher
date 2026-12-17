@@ -1,0 +1,368 @@
+package de.minimal.oledlauncher
+
+import android.app.Dialog
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.Window
+import android.view.WindowManager
+import android.widget.LinearLayout
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+object UiKit {
+
+    val BG_OLED: Int = Color.BLACK
+    val SURFACE_CARD: Int = Color.parseColor("#0D0D0D")
+    val SURFACE_ELEVATED: Int = Color.parseColor("#141414")
+    val BORDER_SUBTLE: Int = Color.parseColor("#222222")
+    val DIVIDER: Int = Color.parseColor("#1A1A1A")
+    val TEXT_PRIMARY: Int = Color.WHITE
+    val TEXT_SECONDARY: Int = Color.parseColor("#8A8A8A")
+    val TEXT_MUTED: Int = Color.parseColor("#555555")
+    val DANGER: Int = Color.parseColor("#FF453A")
+
+    val ACCENT_OPTIONS: List<Pair<String, Int>> = listOf(
+        "Weiß" to Color.WHITE,
+        "Amber" to Color.parseColor("#FFB300"),
+        "Rot" to Color.parseColor("#FF3B30"),
+        "Eisblau" to Color.parseColor("#64D2FF"),
+        "Grün" to Color.parseColor("#30D158")
+    )
+
+    val FONT_OPTIONS: List<Pair<Int, String>> = listOf(
+        0 to "Clean",
+        1 to "Tech Mono",
+        2 to "Editorial"
+    )
+
+    fun dp(context: Context, value: Int): Int =
+        TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            context.resources.displayMetrics
+        ).toInt()
+
+    fun dpF(context: Context, value: Float): Float =
+        TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value,
+            context.resources.displayMetrics
+        )
+
+    fun typefaceFor(fontStyle: Int, bold: Boolean = false): Typeface =
+        when (fontStyle) {
+            1 -> Typeface.create(Typeface.MONOSPACE, if (bold) Typeface.BOLD else Typeface.NORMAL)
+            2 -> Typeface.create(Typeface.SERIF, if (bold) Typeface.BOLD else Typeface.NORMAL)
+            else -> Typeface.create(
+                if (bold) "sans-serif-medium" else "sans-serif-light",
+                if (bold) Typeface.BOLD else Typeface.NORMAL
+            )
+        }
+
+    fun cardDrawable(
+        context: Context,
+        radiusDp: Float = 18f,
+        fill: Int = SURFACE_CARD,
+        stroke: Int = BORDER_SUBTLE,
+        strokeDp: Float = 1f
+    ): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dpF(context, radiusDp)
+        setColor(fill)
+        if (stroke != Color.TRANSPARENT && strokeDp > 0f) {
+            setStroke(dpF(context, strokeDp).toInt().coerceAtLeast(1), stroke)
+        }
+    }
+
+    fun pillDrawable(
+        context: Context,
+        fill: Int,
+        stroke: Int = Color.TRANSPARENT,
+        strokeDp: Float = 1f
+    ): GradientDrawable = cardDrawable(context, 999f, fill, stroke, strokeDp)
+
+    fun circleDrawable(
+        context: Context,
+        fill: Int,
+        stroke: Int = Color.TRANSPARENT,
+        strokeDp: Float = 1.5f
+    ): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(fill)
+        if (stroke != Color.TRANSPARENT && strokeDp > 0f) {
+            setStroke(dpF(context, strokeDp).toInt().coerceAtLeast(1), stroke)
+        }
+    }
+
+    fun topSheetDrawable(context: Context, radiusDp: Float = 24f): GradientDrawable {
+        val r = dpF(context, radiusDp)
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            setColor(SURFACE_CARD)
+            setStroke(dp(context, 1), BORDER_SUBTLE)
+        }
+    }
+
+    fun rippleSelectable(
+        context: Context,
+        radiusDp: Float = 12f,
+        fill: Int = Color.TRANSPARENT,
+        stroke: Int = Color.TRANSPARENT
+    ): Drawable {
+        val content = cardDrawable(context, radiusDp, fill, stroke, if (stroke == Color.TRANSPARENT) 0f else 1f)
+        val mask = cardDrawable(context, radiusDp, Color.WHITE, Color.TRANSPARENT, 0f)
+        return RippleDrawable(
+            ColorStateList.valueOf(Color.parseColor("#26FFFFFF")),
+            content,
+            mask
+        )
+    }
+
+    fun showBottomSheet(context: Context, content: View): Dialog {
+        val dialog = Dialog(context)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+
+        val wrapper = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = topSheetDrawable(context, 24f)
+            setPadding(dp(context, 20), dp(context, 12), dp(context, 20), dp(context, 26))
+        }
+
+        val handle = View(context).apply {
+            background = pillDrawable(context, Color.parseColor("#333333"))
+            layoutParams = LinearLayout.LayoutParams(dp(context, 40), dp(context, 4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(context, 16)
+            }
+        }
+
+        wrapper.addView(handle)
+        wrapper.addView(content)
+        dialog.setContentView(wrapper)
+
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.BOTTOM)
+            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setDimAmount(0.72f)
+        }
+        dialog.show()
+        return dialog
+    }
+}
+
+enum class IconType {
+    SEARCH, SETTINGS, BACK, CLOSE, STAR, STAR_FILLED, EDIT, HIDE, INFO, TRASH, CHEVRON, HOME
+}
+
+class LineIconView(
+    context: Context,
+    private val icon: IconType,
+    tint: Int = Color.WHITE,
+    private val sizeDp: Int = 20
+) : View(context) {
+
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.STROKE
+        strokeWidth = UiKit.dpF(context, 1.75f)
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.FILL
+    }
+
+    private val path = Path()
+    private val rect = RectF()
+
+    fun setTint(color: Int) {
+        strokePaint.color = color
+        fillPaint.color = color
+        invalidate()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val px = UiKit.dp(context, sizeDp)
+        setMeasuredDimension(px, px)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+
+        when (icon) {
+            IconType.SEARCH -> {
+                canvas.drawCircle(w * 0.44f, h * 0.44f, w * 0.27f, strokePaint)
+                canvas.drawLine(w * 0.64f, h * 0.64f, w * 0.85f, h * 0.85f, strokePaint)
+            }
+            IconType.SETTINGS -> {
+                canvas.drawLine(w * 0.16f, h * 0.34f, w * 0.84f, h * 0.34f, strokePaint)
+                canvas.drawCircle(w * 0.36f, h * 0.34f, w * 0.10f, fillPaint)
+                canvas.drawLine(w * 0.16f, h * 0.66f, w * 0.84f, h * 0.66f, strokePaint)
+                canvas.drawCircle(w * 0.64f, h * 0.66f, w * 0.10f, fillPaint)
+            }
+            IconType.BACK -> {
+                canvas.drawLine(w * 0.24f, h * 0.50f, w * 0.80f, h * 0.50f, strokePaint)
+                path.reset()
+                path.moveTo(w * 0.48f, h * 0.26f)
+                path.lineTo(w * 0.24f, h * 0.50f)
+                path.lineTo(w * 0.48f, h * 0.74f)
+                canvas.drawPath(path, strokePaint)
+            }
+            IconType.CLOSE -> {
+                canvas.drawLine(w * 0.26f, h * 0.26f, w * 0.74f, h * 0.74f, strokePaint)
+                canvas.drawLine(w * 0.74f, h * 0.26f, w * 0.26f, h * 0.74f, strokePaint)
+            }
+            IconType.STAR, IconType.STAR_FILLED -> {
+                path.reset()
+                val cx = w * 0.50f
+                val cy = h * 0.52f
+                val outerR = w * 0.38f
+                val innerR = w * 0.16f
+                for (i in 0 until 10) {
+                    val angle = -PI / 2.0 + i * PI / 5.0
+                    val r = if (i % 2 == 0) outerR else innerR
+                    val x = cx + (r * cos(angle)).toFloat()
+                    val y = cy + (r * sin(angle)).toFloat()
+                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                path.close()
+                if (icon == IconType.STAR_FILLED) {
+                    canvas.drawPath(path, fillPaint)
+                } else {
+                    canvas.drawPath(path, strokePaint)
+                }
+            }
+            IconType.EDIT -> {
+                path.reset()
+                path.moveTo(w * 0.22f, h * 0.78f)
+                path.lineTo(w * 0.30f, h * 0.56f)
+                path.lineTo(w * 0.68f, h * 0.18f)
+                path.lineTo(w * 0.82f, h * 0.32f)
+                path.lineTo(w * 0.44f, h * 0.70f)
+                path.close()
+                canvas.drawPath(path, strokePaint)
+            }
+            IconType.HIDE -> {
+                rect.set(w * 0.14f, h * 0.30f, w * 0.86f, h * 0.70f)
+                canvas.drawOval(rect, strokePaint)
+                canvas.drawCircle(w * 0.50f, h * 0.50f, w * 0.08f, fillPaint)
+                canvas.drawLine(w * 0.20f, h * 0.80f, w * 0.80f, h * 0.20f, strokePaint)
+            }
+            IconType.INFO -> {
+                canvas.drawCircle(w * 0.50f, h * 0.50f, w * 0.36f, strokePaint)
+                canvas.drawCircle(w * 0.50f, h * 0.34f, w * 0.045f, fillPaint)
+                canvas.drawLine(w * 0.50f, h * 0.46f, w * 0.50f, h * 0.68f, strokePaint)
+            }
+            IconType.TRASH -> {
+                canvas.drawLine(w * 0.20f, h * 0.30f, w * 0.80f, h * 0.30f, strokePaint)
+                canvas.drawLine(w * 0.38f, h * 0.20f, w * 0.62f, h * 0.20f, strokePaint)
+                path.reset()
+                path.moveTo(w * 0.28f, h * 0.30f)
+                path.lineTo(w * 0.33f, h * 0.80f)
+                path.lineTo(w * 0.67f, h * 0.80f)
+                path.lineTo(w * 0.72f, h * 0.30f)
+                canvas.drawPath(path, strokePaint)
+            }
+            IconType.CHEVRON -> {
+                path.reset()
+                path.moveTo(w * 0.38f, h * 0.26f)
+                path.lineTo(w * 0.64f, h * 0.50f)
+                path.lineTo(w * 0.38f, h * 0.74f)
+                canvas.drawPath(path, strokePaint)
+            }
+            IconType.HOME -> {
+                path.reset()
+                path.moveTo(w * 0.18f, h * 0.48f)
+                path.lineTo(w * 0.50f, h * 0.20f)
+                path.lineTo(w * 0.82f, h * 0.48f)
+                canvas.drawPath(path, strokePaint)
+                path.reset()
+                path.moveTo(w * 0.28f, h * 0.46f)
+                path.lineTo(w * 0.28f, h * 0.80f)
+                path.lineTo(w * 0.72f, h * 0.80f)
+                path.lineTo(w * 0.72f, h * 0.46f)
+                canvas.drawPath(path, strokePaint)
+            }
+        }
+    }
+}
+
+class OledSwitchView(context: Context) : View(context) {
+
+    var isChecked: Boolean = false
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    var accentColor: Int = Color.WHITE
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    var onCheckedChange: ((Boolean) -> Unit)? = null
+
+    private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = UiKit.dpF(context, 1.2f)
+        color = Color.parseColor("#333333")
+    }
+    private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val trackRect = RectF()
+
+    init {
+        isClickable = true
+        isFocusable = true
+        setOnClickListener {
+            isChecked = !isChecked
+            onCheckedChange?.invoke(isChecked)
+        }
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        setMeasuredDimension(UiKit.dp(context, 46), UiKit.dp(context, 26))
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val inset = UiKit.dpF(context, 1f)
+        trackRect.set(inset, inset, w - inset, h - inset)
+        val radius = h / 2f
+
+        trackPaint.color = if (isChecked) accentColor else Color.parseColor("#1A1A1A")
+        canvas.drawRoundRect(trackRect, radius, radius, trackPaint)
+        if (!isChecked) {
+            canvas.drawRoundRect(trackRect, radius, radius, borderPaint)
+        }
+
+        val thumbRadius = h * 0.34f
+        val thumbCx = if (isChecked) w - h / 2f else h / 2f
+        thumbPaint.color = if (isChecked) Color.BLACK else Color.parseColor("#7A7A7A")
+        canvas.drawCircle(thumbCx, h / 2f, thumbRadius, thumbPaint)
+    }
+}
