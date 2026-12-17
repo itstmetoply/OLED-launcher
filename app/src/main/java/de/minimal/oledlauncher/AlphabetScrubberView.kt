@@ -9,15 +9,15 @@ import android.util.TypedValue
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
+import kotlin.math.cos
 import kotlin.math.exp
 
 /**
- * Zweistufige 120Hz-Magnet-Buchstabenleiste (rechts oder gespiegelt links):
- *  - Bis zur Bildschirmmitte (< 46% nach innen): reines A-Z-Wellen-Scrollen.
- *    Loslassen öffnet hier NICHTS.
- *  - Ab der Bildschirmmitte (>= 46% nach innen): A-Z-Position friert ein, der Magnet
- *    saugt den App-Namen auf Fingerhöhe direkt Richtung Finger an.
- *    Erst beim Loslassen im Magnetbereich öffnet sich die App.
+ * Gekrümmtes 120Hz-Buchstabenrad („ins Display gedreht“) mit frühem Ein-Daumen-Magneten:
+ *  - Buchstaben liegen nicht mehr in einer starren Linie, sondern auf einem weichen 3D-Bogen,
+ *    der oben und unten perspektivisch ins Display zurückkippt.
+ *  - Stufenlose X-Nähe (`proximity`) skaliert & weichzeichnet die App-Liste schon beim Rüberziehen.
+ *  - Magnet greift bereits vor der Mitte (ab 33% nach innen), 15% kräftiger als in v5.1.
  */
 class AlphabetScrubberView @JvmOverloads constructor(
     context: Context,
@@ -30,28 +30,31 @@ class AlphabetScrubberView @JvmOverloads constructor(
     private var isScrubbing: Boolean = false
     private var isMagnetActive: Boolean = false
     private var leftHanded: Boolean = false
+    private var curved3d: Boolean = true
 
     private var accentColor: Int = Color.WHITE
-    private var restingColor: Int = Color.parseColor("#242424")
-    private var activeDimColor: Int = Color.parseColor("#484848")
+    private var restingColor: Int = Color.parseColor("#282828")
+    private var activeDimColor: Int = Color.parseColor("#4D4D4D")
 
-    private val waveSpring = SpringValue(0f, stiffness = 360f, dampingRatio = 0.68f)
-    private val magnetSpring = SpringValue(0f, stiffness = 300f, dampingRatio = 0.76f)
-    private val touchYSpring = SpringValue(0f, stiffness = 780f, dampingRatio = 0.86f)
-    private val touchXSpring = SpringValue(0f, stiffness = 620f, dampingRatio = 0.88f)
+    private val waveSpring = SpringValue(0f, stiffness = 310f, dampingRatio = 0.62f)
+    private val magnetSpring = SpringValue(0f, stiffness = 320f, dampingRatio = 0.68f)
+    private val proximitySpring = SpringValue(0f, stiffness = 280f, dampingRatio = 0.78f)
+    private val touchYSpring = SpringValue(0f, stiffness = 700f, dampingRatio = 0.82f)
+    private val touchXSpring = SpringValue(0f, stiffness = 560f, dampingRatio = 0.84f)
     private var animRunning = false
     private var lastFrameNanos = 0L
 
-    private val touchStripWidthPx = UiKit.dpF(context, 44f)
-    private val restEdgeInsetPx = UiKit.dpF(context, 12f)
-    private val maxWaveShiftPx = UiKit.dpF(context, 54f)
-    private val waveSigmaPx = UiKit.dpF(context, 72f)
-    private val baseTextPx = spToPx(9f)
-    private val maxTextPx = spToPx(22f)
+    private val touchStripWidthPx = UiKit.dpF(context, 48f)
+    private val restEdgeInsetPx = UiKit.dpF(context, 13f)
+    private val restArcDepthPx = UiKit.dpF(context, 14f)
+    private val maxWaveShiftPx = UiKit.dpF(context, 62f)
+    private val waveSigmaPx = UiKit.dpF(context, 78f)
+    private val baseTextPx = spToPx(9.6f)
+    private val maxTextPx = spToPx(24f)
 
-    // Magnet startet genau ab der Bildschirmmitte (mit sauberer Hysterese beim Zurückziehen)
-    private val magnetEnterFraction = 0.46f
-    private val magnetExitFraction = 0.37f
+    // Magnet startet bereits vor der Mitte (~33% vom Rand nach innen)
+    private val magnetEnterFraction = 0.33f
+    private val magnetExitFraction = 0.24f
 
     var onSectionSelected: ((sectionChar: Char, fingerY: Float) -> Unit)? = null
     var onScrubStateChanged: ((active: Boolean, magnetCapturedOnRelease: Boolean) -> Unit)? = null
@@ -59,6 +62,7 @@ class AlphabetScrubberView @JvmOverloads constructor(
     var onWaveFrame: ((
         waveAmount: Float,
         magnetAmount: Float,
+        proximity: Float,
         fingerScreenX: Float,
         fingerY: Float,
         magnetActive: Boolean
@@ -66,6 +70,7 @@ class AlphabetScrubberView @JvmOverloads constructor(
 
     val currentWaveAmount: Float get() = waveSpring.value
     val currentMagnetAmount: Float get() = magnetSpring.value
+    val currentProximity: Float get() = proximitySpring.value
     val currentFingerScreenX: Float get() = touchXSpring.value
     val currentFingerY: Float get() = touchYSpring.value
     val isInMagnetMode: Boolean get() = isMagnetActive
@@ -88,24 +93,25 @@ class AlphabetScrubberView @JvmOverloads constructor(
 
             val a1 = waveSpring.step(dt)
             val a2 = magnetSpring.step(dt)
-            val a3 = touchYSpring.step(dt)
-            val a4 = touchXSpring.step(dt)
+            val a3 = proximitySpring.step(dt)
+            val a4 = touchYSpring.step(dt)
+            val a5 = touchXSpring.step(dt)
             invalidate()
             onWaveFrame?.invoke(
                 waveSpring.value,
                 magnetSpring.value,
+                proximitySpring.value,
                 touchXSpring.value,
                 touchYSpring.value,
                 isMagnetActive
             )
 
-            // Während der Finger aufliegt, bleibt der 120Hz-Loop aktiv für flüssige Zeilenwechsel
-            if (isScrubbing || a1 || a2 || a3 || a4) {
+            if (isScrubbing || a1 || a2 || a3 || a4 || a5) {
                 Choreographer.getInstance().postFrameCallback(this)
             } else {
                 animRunning = false
                 lastFrameNanos = 0L
-                onWaveFrame?.invoke(0f, 0f, touchXSpring.value, touchYSpring.value, false)
+                onWaveFrame?.invoke(0f, 0f, 0f, touchXSpring.value, touchYSpring.value, false)
             }
         }
     }
@@ -120,6 +126,13 @@ class AlphabetScrubberView @JvmOverloads constructor(
     fun setLeftHanded(left: Boolean) {
         if (leftHanded != left) {
             leftHanded = left
+            invalidate()
+        }
+    }
+
+    fun setCurved3d(enabled: Boolean) {
+        if (curved3d != enabled) {
+            curved3d = enabled
             invalidate()
         }
     }
@@ -157,22 +170,24 @@ class AlphabetScrubberView @JvmOverloads constructor(
         if (availableHeight <= 0) return
 
         val step = availableHeight.toFloat() / sections.size
+        val midY = paddingTop + availableHeight * 0.5f
+        val halfH = (availableHeight * 0.5f).coerceAtLeast(1f)
         val baseX = if (leftHanded) restEdgeInsetPx else width - restEdgeInsetPx
-        val shiftDir = if (leftHanded) 1f else -1f
+        val inwardDir = if (leftHanded) 1f else -1f
 
-        val waveAmt = waveSpring.value.coerceIn(0f, 1.2f)
-        val magAmt = magnetSpring.value.coerceIn(0f, 1.2f)
+        val waveAmt = waveSpring.value.coerceIn(0f, 1.25f)
+        val magAmt = magnetSpring.value.coerceIn(0f, 1.25f)
         val fingerY = touchYSpring.value
 
-        val scrubberVisualWave = waveAmt * (1f - magAmt.coerceIn(0f, 1f) * 0.72f)
-        val scrubberAlphaScale = 1f - magAmt.coerceIn(0f, 1f) * 0.65f
+        val scrubberVisualWave = waveAmt * (1f - magAmt.coerceIn(0f, 1f) * 0.70f)
+        val scrubberAlphaScale = 1f - magAmt.coerceIn(0f, 1f) * 0.68f
 
         if (waveAmt > 0.03f) {
             dotPaint.color = accentColor
-            dotPaint.alpha = (waveAmt.coerceIn(0f, 1f) * 230f).toInt()
+            dotPaint.alpha = (waveAmt.coerceIn(0f, 1f) * 235f).toInt()
             val clampedDotY = fingerY.coerceIn(paddingTop.toFloat(), (height - paddingBottom).toFloat())
             val dotX = if (leftHanded) UiKit.dpF(context, 4f) else width - UiKit.dpF(context, 4f)
-            val dotR = UiKit.dpF(context, if (isMagnetActive) 3.0f else 2.2f)
+            val dotR = UiKit.dpF(context, if (isMagnetActive) 3.2f else 2.4f)
             canvas.drawCircle(dotX, clampedDotY, dotR, dotPaint)
         }
 
@@ -180,28 +195,55 @@ class AlphabetScrubberView @JvmOverloads constructor(
 
         for (i in sections.indices) {
             val yCenter = paddingTop + step * i + step / 2f
+            val normY = ((yCenter - midY) / halfH).coerceIn(-1f, 1f)
+            val depthCos = if (curved3d) cos(normY * 1.02f) else 1f
+
             val dy = yCenter - fingerY
             val gaussian = if (scrubberVisualWave > 0.005f) {
                 exp(-(dy * dy) / (2f * waveSigmaPx * waveSigmaPx))
             } else {
                 0f
             }
-            val lift = (gaussian * scrubberVisualWave).coerceIn(0f, 1.2f)
+            val lift = (gaussian * scrubberVisualWave).coerceIn(0f, 1.25f)
             val isSelected = i == activeIndex && isScrubbing
 
-            val drawX = baseX + shiftDir * (lift * maxWaveShiftPx)
-            letterPaint.textSize = baseTextPx + (maxTextPx - baseTextPx) * lift.coerceIn(0f, 1f)
-            letterPaint.typeface = if (lift > 0.42f || isSelected) boldTypeface else regularTypeface
+            // Sanfte Bogenkrümmung ins Display hinein (Mitte stolz nach innen, oben/unten rollen weg)
+            val restArcShift = if (curved3d) (depthCos - 0.52f).coerceAtLeast(0f) * restArcDepthPx * 2.0f else 0f
+            val drawX = baseX + inwardDir * (restArcShift + lift * maxWaveShiftPx)
+
+            val depthTextFactor = if (curved3d) (0.78f + 0.22f * depthCos) else 1f
+            letterPaint.textSize = (baseTextPx * depthTextFactor) + (maxTextPx - baseTextPx) * lift.coerceIn(0f, 1f)
+            letterPaint.typeface = if (lift > 0.38f || isSelected) boldTypeface else regularTypeface
             val col = if (isSelected) {
                 accentColor
             } else {
-                MotionKit.lerpColor(baseColorNow, accentColor, (lift * 0.90f).coerceIn(0f, 1f))
+                MotionKit.lerpColor(baseColorNow, accentColor, (lift * 0.92f).coerceIn(0f, 1f))
             }
+            val depthAlpha = if (curved3d) (0.42f + 0.58f * depthCos) else 1f
+            val finalAlpha = (Color.alpha(col) * depthAlpha * scrubberAlphaScale)
+                .toInt()
+                .coerceIn(if (isSelected) 160 else 20, 255)
             letterPaint.color = col
-            letterPaint.alpha = (Color.alpha(col) * scrubberAlphaScale).toInt().coerceIn(24, 255)
+            letterPaint.alpha = finalAlpha
 
             val baseline = yCenter - (letterPaint.descent() + letterPaint.ascent()) / 2f
-            canvas.drawText(sections[i].toString(), drawX, baseline, letterPaint)
+
+            if (curved3d) {
+                // Perspektivische 3D-Verkürzung & leichte Drehung entlang der Trommel-Kurve
+                val upright = lift.coerceIn(0f, 1f)
+                val vScale = (0.68f + 0.32f * depthCos) * (1f - upright) + 1f * upright
+                val hScale = (0.86f + 0.14f * depthCos) * (1f - upright) + 1f * upright
+                val tiltDeg = normY * (if (leftHanded) -12f else 12f) * (1f - upright * 0.85f)
+
+                canvas.save()
+                canvas.translate(drawX, yCenter)
+                canvas.rotate(tiltDeg)
+                canvas.scale(hScale, vScale)
+                canvas.drawText(sections[i].toString(), 0f, baseline - yCenter, letterPaint)
+                canvas.restore()
+            } else {
+                canvas.drawText(sections[i].toString(), drawX, baseline, letterPaint)
+            }
         }
     }
 
@@ -210,6 +252,8 @@ class AlphabetScrubberView @JvmOverloads constructor(
 
         val containerW = containerWidthPx().coerceAtLeast(1f)
         val fingerScreenX = (left + event.x).coerceIn(0f, containerW)
+        val inwardDist = if (leftHanded) fingerScreenX else (containerW - fingerScreenX)
+        val inwardFraction = (inwardDist / containerW).coerceIn(0f, 1f)
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -225,6 +269,7 @@ class AlphabetScrubberView @JvmOverloads constructor(
                 parent?.requestDisallowInterceptTouchEvent(true)
                 touchYSpring.snapTo(event.y)
                 touchXSpring.snapTo(fingerScreenX)
+                proximitySpring.snapTo(inwardFraction)
                 waveSpring.target = 1f
                 magnetSpring.target = 0f
                 onScrubStateChanged?.invoke(true, false)
@@ -236,9 +281,7 @@ class AlphabetScrubberView @JvmOverloads constructor(
                 if (!isScrubbing) return false
                 touchYSpring.target = event.y
                 touchXSpring.target = fingerScreenX
-
-                val inwardDist = if (leftHanded) fingerScreenX else (containerW - fingerScreenX)
-                val inwardFraction = (inwardDist / containerW).coerceIn(0f, 1f)
+                proximitySpring.target = inwardFraction
 
                 if (!isMagnetActive && inwardFraction >= magnetEnterFraction) {
                     isMagnetActive = true
@@ -264,6 +307,7 @@ class AlphabetScrubberView @JvmOverloads constructor(
                 activeIndex = -1
                 waveSpring.target = 0f
                 magnetSpring.target = 0f
+                proximitySpring.target = 0f
                 onScrubStateChanged?.invoke(false, shouldLaunch)
                 parent?.requestDisallowInterceptTouchEvent(false)
                 startLoop()

@@ -89,8 +89,9 @@ object UiKit {
     )
 
     /**
-     * Berechnet die OLED-Lichtstärken-Staffelung:
-     * Die Uhr ist immer der hellste Punkt; alle übrigen Elemente bleiben ruhiger und sparsamer.
+     * OLED-Lichtstärken-Staffelung:
+     * Die große Uhr bleibt immer der hellste Anker (#FFFFFF),
+     * während die fettere App-Liste angenehm gedimmt und sparsam ruht.
      */
     fun resolvePalette(prefs: LauncherPrefs, isNight: Boolean, isEco: Boolean): LauncherPalette {
         val rawDim = prefs.ambientDimPercent / 100f
@@ -100,24 +101,24 @@ object UiKit {
             fun red(r: Int, g: Int = 0, b: Int = 0): Int =
                 Color.rgb(r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255))
 
-            val clockR = if (isEco) 180 else 212
-            val favR = (78 + 82 * dim).toInt()
-            val appR = (54 + 68 * dim).toInt()
-            val metaR = (48 + 46 * dim).toInt()
+            val clockR = if (isEco) 184 else 220
+            val favR = (76 + 82 * dim).toInt()
+            val appR = (52 + 66 * dim).toInt()
+            val metaR = (46 + 44 * dim).toInt()
             return LauncherPalette(
                 clockPrimary = red(clockR, 34, 30),
                 clockSecondary = red((clockR * 0.72f).toInt(), 22, 20),
-                accent = red(235, 58, 48),
+                accent = red(238, 60, 48),
                 favText = red(favR, 20, 18),
                 appText = red(appR, 14, 14),
-                capturedText = red(255, 78, 66),
-                headerText = red((38 + 30 * dim).toInt(), 10, 10),
+                capturedText = red(255, 82, 68),
+                headerText = red((36 + 28 * dim).toInt(), 10, 10),
                 metaText = red(metaR, 14, 14),
-                anchorText = red((58 + 48 * dim).toInt(), 16, 16),
-                iconTint = red((42 + 28 * dim).toInt(), 10, 10),
+                anchorText = red((56 + 46 * dim).toInt(), 16, 16),
+                iconTint = red((38 + 24 * dim).toInt(), 10, 10),
                 scrubberRest = red((28 + 18 * dim).toInt(), 6, 6),
                 scrubberActiveDim = red((64 + 34 * dim).toInt(), 14, 14),
-                divider = red(26, 6, 6)
+                divider = red(24, 6, 6)
             )
         }
 
@@ -126,17 +127,17 @@ object UiKit {
             return Color.rgb(c, c, c)
         }
 
-        val clockP = if (isEco) gray(224) else Color.WHITE
-        val clockS = if (isEco) gray(168) else gray(208)
-        val accentNow = if (isEco) gray(185) else prefs.accentColor
+        val clockP = if (isEco) gray(228) else Color.WHITE
+        val clockS = if (isEco) gray(168) else gray(206)
+        val accentNow = if (isEco) gray(188) else prefs.accentColor
 
-        val favG = (88 + 110 * dim).toInt()      // bei 55% -> ~148 (#949494)
-        val appG = (56 + 102 * dim).toInt()      // bei 55% -> ~112 (#707070)
-        val metaG = (46 + 64 * dim).toInt()      // bei 55% -> ~81  (#515151)
-        val headerG = (34 + 42 * dim).toInt()    // bei 55% -> ~57
-        val iconG = (36 + 38 * dim).toInt()      // bei 55% -> ~57
-        val scrubRestG = (22 + 22 * dim).toInt() // bei 55% -> ~34 (#222222)
-        val scrubDimG = (52 + 44 * dim).toInt()
+        val favG = (84 + 108 * dim).toInt()      // bei 52% -> ~140 (#8C8C8C)
+        val appG = (52 + 100 * dim).toInt()      // bei 52% -> ~104 (#686868)
+        val metaG = (42 + 60 * dim).toInt()      // bei 52% -> ~73  (#494949)
+        val headerG = (30 + 38 * dim).toInt()    // bei 52% -> ~50
+        val iconG = (32 + 34 * dim).toInt()      // bei 52% -> ~50
+        val scrubRestG = (22 + 24 * dim).toInt() // bei 52% -> ~34
+        val scrubDimG = (54 + 44 * dim).toInt()
 
         return LauncherPalette(
             clockPrimary = clockP,
@@ -147,11 +148,11 @@ object UiKit {
             capturedText = Color.WHITE,
             headerText = gray(headerG),
             metaText = gray(metaG),
-            anchorText = gray((58 + 66 * dim).toInt()),
+            anchorText = gray((54 + 62 * dim).toInt()),
             iconTint = gray(iconG),
             scrubberRest = gray(scrubRestG),
             scrubberActiveDim = gray(scrubDimG),
-            divider = gray(22)
+            divider = gray(18)
         )
     }
 
@@ -173,6 +174,9 @@ object UiKit {
         return loadAssetFont(context, asset, fallback)
     }
 
+    /**
+     * Kräftigere Standard-Typografie (Medium statt dünnem Light) für bessere Lesbarkeit & Treffsicherheit.
+     */
     fun typefaceFor(context: Context, fontStyle: Int, bold: Boolean = false): Typeface =
         when (fontStyle) {
             1 -> monoTypeface(context, bold)
@@ -183,9 +187,9 @@ object UiKit {
             )
             else -> loadAssetFont(
                 context,
-                if (bold) "fonts/space_grotesk_medium.ttf" else "fonts/space_grotesk_light.ttf",
+                "fonts/space_grotesk_medium.ttf",
                 Typeface.create(
-                    if (bold) "sans-serif-medium" else "sans-serif-light",
+                    if (bold) "sans-serif-medium" else "sans-serif",
                     if (bold) Typeface.BOLD else Typeface.NORMAL
                 )
             )
@@ -275,7 +279,7 @@ object UiKit {
 
     fun fadeEdgeDrawable(topToBottom: Boolean): GradientDrawable = GradientDrawable(
         if (topToBottom) GradientDrawable.Orientation.TOP_BOTTOM else GradientDrawable.Orientation.BOTTOM_TOP,
-        intArrayOf(Color.BLACK, Color.parseColor("#B8000000"), Color.TRANSPARENT)
+        intArrayOf(Color.BLACK, Color.parseColor("#CC000000"), Color.TRANSPARENT)
     )
 
     fun topSheetDrawable(context: Context, radiusDp: Float = 26f): GradientDrawable {
@@ -331,7 +335,7 @@ object UiKit {
         }
         val handle = View(context).apply {
             background = pillDrawable(context, Color.parseColor("#343434"))
-            layoutParams = LinearLayout.LayoutParams(dp(context, 42), dp(context, 4))
+            layoutParams = LinearLayout.LayoutParams(dp(context, 42), dp(4))
         }
         handleZone.addView(handle)
 

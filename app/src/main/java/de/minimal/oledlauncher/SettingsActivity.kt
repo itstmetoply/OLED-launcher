@@ -140,7 +140,7 @@ class SettingsActivity : AppCompatActivity() {
             typeface = UiKit.typefaceFor(this@SettingsActivity, 0, bold = false)
         })
         titleCol.addView(TextView(this).apply {
-            text = "OLED LAUNCHER · AOD MAGNET V5.1"
+            text = "OLED LAUNCHER · AOD CURVE V5.2"
             setTextColor(UiKit.TEXT_MUTED)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
             typeface = UiKit.monoTypeface(this@SettingsActivity, bold = false)
@@ -164,7 +164,7 @@ class SettingsActivity : AppCompatActivity() {
             setPadding(0, 0, 0, dp(12))
         }
         previewDotClock = DotClockView(this).apply {
-            setCompactScale(0.68f)
+            setCompactScale(0.62f)
             setTime("22:50")
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -175,7 +175,7 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
         previewStackedClock = StackedClockView(this).apply {
-            setCompactScale(0.60f)
+            setCompactScale(0.56f)
             setTime("22:50")
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -277,6 +277,15 @@ class SettingsActivity : AppCompatActivity() {
 
         aodCard.addView(
             createToggleRow(
+                "3D-Trommel & Organische Kurve",
+                "Dreht App-Liste und A–Z-Leiste oben und unten weich ins Display hinein statt starrer Linien.",
+                prefs.curved3dEnabled
+            ) { prefs.curved3dEnabled = it }
+        )
+        aodCard.addView(createInnerDivider())
+
+        aodCard.addView(
+            createToggleRow(
                 "Pure-AOD / Zen-Modus",
                 "Optional: Blendet im Ruhezustand die A–Z-Liste aus und zeigt nur Uhr & Favoriten.",
                 prefs.zenMode
@@ -325,7 +334,7 @@ class SettingsActivity : AppCompatActivity() {
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
         clockBox.addView(createRowTitle("Uhr-Stil"))
-        clockBox.addView(createRowSubtitle("Zentrierte AOD-Uhr, 5×7-Dot-Matrix, Clean oder Kompakt."))
+        clockBox.addView(createRowSubtitle("Große AOD-Uhr, 5×7-Dot-Matrix, Clean oder Kompakt."))
         val clockChipRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(12), 0, dp(2))
@@ -412,7 +421,7 @@ class SettingsActivity : AppCompatActivity() {
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
         fontBox.addView(createRowTitle("Schriftstil"))
-        fontBox.addView(createRowSubtitle("Space Grotesk (Clean), JetBrains Mono oder Editorial Serif."))
+        fontBox.addView(createRowSubtitle("Space Grotesk (Medium), JetBrains Mono oder Editorial Serif."))
         val chipRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(12), 0, dp(2))
@@ -457,7 +466,7 @@ class SettingsActivity : AppCompatActivity() {
         styleCard.addView(
             createSliderRow(
                 title = "Zeilenabstand",
-                subtitle = "Enger für mehr Apps gleichzeitig, weiter für ruhigeres Bild.",
+                subtitle = "Größerer Abstand macht das Treffen mit dem Daumen entspannter.",
                 min = 4,
                 max = 18,
                 initial = prefs.rowPaddingDp,
@@ -492,8 +501,8 @@ class SettingsActivity : AppCompatActivity() {
 
         styleCard.addView(
             createToggleRow(
-                "Live-Hintergrund-Blur",
-                "Zeichnet die App-Liste weich, sobald ein Menü von unten aufgeht.",
+                "Tiefenschärfe-Blur (GPU)",
+                "Zeichnet Nachbar-Apps beim Rüberziehen mit dem Finger sowie hinter Menüs weich.",
                 prefs.blurEnabled
             ) { prefs.blurEnabled = it }
         )
@@ -506,7 +515,7 @@ class SettingsActivity : AppCompatActivity() {
         navCard.addView(
             createToggleRow(
                 "Linkshänder-Spiegelung",
-                "Spiegelt die A–Z-Magnetleiste an den linken Rand (Magnet greift ab der Mitte).",
+                "Spiegelt das A–Z-Rad an den linken Rand (Magnet greift ab einem Drittel nach innen).",
                 prefs.leftHandedMode
             ) { prefs.leftHandedMode = it }
         )
@@ -695,14 +704,14 @@ class SettingsActivity : AppCompatActivity() {
                 previewStackedClock.visibility = View.GONE
                 previewDotClock.visibility = View.GONE
                 previewTextClock.visibility = if (prefs.showClock) View.VISIBLE else View.GONE
-                previewTextClock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                previewTextClock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
                 previewTextClock.typeface = UiKit.monoTypeface(this, bold = true)
             }
             else -> {
                 previewStackedClock.visibility = View.GONE
                 previewDotClock.visibility = View.GONE
                 previewTextClock.visibility = if (prefs.showClock) View.VISIBLE else View.GONE
-                previewTextClock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
+                previewTextClock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 36f)
                 previewTextClock.typeface = UiKit.typefaceFor(this, 0, bold = false)
             }
         }
@@ -713,6 +722,7 @@ class SettingsActivity : AppCompatActivity() {
         for (tv in listOf(previewApp1, previewApp2)) {
             tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.textSizeSp)
             tv.typeface = UiKit.typefaceFor(this, prefs.fontStyle, bold = (tv == previewApp1))
+            tv.paint.isFakeBoldText = (tv == previewApp1)
             tv.setPadding(0, padV / 2, 0, padV / 2)
             tv.gravity = if (prefs.centerAlign) Gravity.CENTER_HORIZONTAL else Gravity.START
         }

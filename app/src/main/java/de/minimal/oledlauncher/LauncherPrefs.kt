@@ -22,10 +22,13 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getInt(KEY_CLOCK_STYLE, 3)
         set(value) = prefs.edit().putInt(KEY_CLOCK_STYLE, value.coerceIn(0, 3)).apply()
 
-    // Ab v5.1 standardmäßig AUS, damit alle App-Namen links direkt sichtbar sind
     var zenMode: Boolean
         get() = prefs.getBoolean(KEY_ZEN_MODE_V6, false)
         set(value) = prefs.edit().putBoolean(KEY_ZEN_MODE_V6, value).apply()
+
+    var curved3dEnabled: Boolean
+        get() = prefs.getBoolean(KEY_CURVED_3D, true)
+        set(value) = prefs.edit().putBoolean(KEY_CURVED_3D, value).apply()
 
     var showBattery: Boolean
         get() = prefs.getBoolean(KEY_SHOW_BATTERY, true)
@@ -39,9 +42,9 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_PIXEL_SHIFT, true)
         set(value) = prefs.edit().putBoolean(KEY_PIXEL_SHIFT, value).apply()
 
-    // Helligkeit aller Elemente außer der Uhr (25..100, Standard 55%)
+    // Helligkeit aller Elemente außer der Uhr (25..100, Standard 52% für AOD-Kontrast)
     var ambientDimPercent: Int
-        get() = prefs.getInt(KEY_AMBIENT_DIM, 55).coerceIn(25, 100)
+        get() = prefs.getInt(KEY_AMBIENT_DIM, 52).coerceIn(25, 100)
         set(value) = prefs.edit().putInt(KEY_AMBIENT_DIM, value.coerceIn(25, 100)).apply()
 
     var centerAlign: Boolean
@@ -76,16 +79,16 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_DYNAMIC_FAVS, false)
         set(value) = prefs.edit().putBoolean(KEY_DYNAMIC_FAVS, value).apply()
 
-    // Kompakter & ruhiger auf der linken Seite (Standard 16.5sp, 6dp)
+    // Ab v5.2 etwas kräftiger & leichter zu treffen (Standard 18sp, 8dp)
     var textSizeSp: Float
-        get() = prefs.getFloat(KEY_TEXT_SIZE_V6, 16.5f)
-        set(value) = prefs.edit().putFloat(KEY_TEXT_SIZE_V6, value.coerceIn(13f, 28f)).apply()
+        get() = prefs.getFloat(KEY_TEXT_SIZE_V7, 18f)
+        set(value) = prefs.edit().putFloat(KEY_TEXT_SIZE_V7, value.coerceIn(13f, 28f)).apply()
 
     var rowPaddingDp: Int
-        get() = prefs.getInt(KEY_ROW_PADDING_V6, 6)
-        set(value) = prefs.edit().putInt(KEY_ROW_PADDING_V6, value.coerceIn(4, 18)).apply()
+        get() = prefs.getInt(KEY_ROW_PADDING_V7, 8)
+        set(value) = prefs.edit().putInt(KEY_ROW_PADDING_V7, value.coerceIn(4, 18)).apply()
 
-    // 0 = Space Grotesk (Clean), 1 = JetBrains Mono (Tech), 2 = Editorial Serif
+    // 0 = Space Grotesk (Medium), 1 = JetBrains Mono (Tech), 2 = Editorial Serif
     var fontStyle: Int
         get() = prefs.getInt(KEY_FONT_STYLE, 0)
         set(value) = prefs.edit().putInt(KEY_FONT_STYLE, value.coerceIn(0, 2)).apply()
@@ -292,10 +295,11 @@ class LauncherPrefs(context: Context) {
     // --- JSON-Backup ---
     fun exportToJson(): String {
         val root = JSONObject()
-        root.put("version", 6)
+        root.put("version", 7)
         root.put("showClock", showClock)
         root.put("clockStyle", clockStyle)
         root.put("zenMode", zenMode)
+        root.put("curved3dEnabled", curved3dEnabled)
         root.put("showBattery", showBattery)
         root.put("hideStatusBar", hideStatusBar)
         root.put("pixelShiftEnabled", pixelShiftEnabled)
@@ -357,6 +361,7 @@ class LauncherPrefs(context: Context) {
             if (root.has("showClock")) editor.putBoolean(KEY_SHOW_CLOCK, root.getBoolean("showClock"))
             if (root.has("clockStyle")) editor.putInt(KEY_CLOCK_STYLE, root.getInt("clockStyle").coerceIn(0, 3))
             if (root.has("zenMode")) editor.putBoolean(KEY_ZEN_MODE_V6, root.getBoolean("zenMode"))
+            if (root.has("curved3dEnabled")) editor.putBoolean(KEY_CURVED_3D, root.getBoolean("curved3dEnabled"))
             if (root.has("showBattery")) editor.putBoolean(KEY_SHOW_BATTERY, root.getBoolean("showBattery"))
             if (root.has("hideStatusBar")) editor.putBoolean(KEY_HIDE_STATUS_BAR_V5, root.getBoolean("hideStatusBar"))
             if (root.has("pixelShiftEnabled")) editor.putBoolean(KEY_PIXEL_SHIFT, root.getBoolean("pixelShiftEnabled"))
@@ -369,8 +374,8 @@ class LauncherPrefs(context: Context) {
             if (root.has("autoLaunchSingleResult")) editor.putBoolean(KEY_AUTO_LAUNCH, root.getBoolean("autoLaunchSingleResult"))
             if (root.has("searchHiddenApps")) editor.putBoolean(KEY_SEARCH_HIDDEN, root.getBoolean("searchHiddenApps"))
             if (root.has("useDynamicFavorites")) editor.putBoolean(KEY_DYNAMIC_FAVS, root.getBoolean("useDynamicFavorites"))
-            if (root.has("textSizeSp")) editor.putFloat(KEY_TEXT_SIZE_V6, root.getDouble("textSizeSp").toFloat().coerceIn(13f, 28f))
-            if (root.has("rowPaddingDp")) editor.putInt(KEY_ROW_PADDING_V6, root.getInt("rowPaddingDp").coerceIn(4, 18))
+            if (root.has("textSizeSp")) editor.putFloat(KEY_TEXT_SIZE_V7, root.getDouble("textSizeSp").toFloat().coerceIn(13f, 28f))
+            if (root.has("rowPaddingDp")) editor.putInt(KEY_ROW_PADDING_V7, root.getInt("rowPaddingDp").coerceIn(4, 18))
             if (root.has("fontStyle")) editor.putInt(KEY_FONT_STYLE, root.getInt("fontStyle").coerceIn(0, 2))
             if (root.has("accentColor")) editor.putInt(KEY_ACCENT_COLOR, root.getInt("accentColor"))
             if (root.has("activeMode")) editor.putInt(KEY_ACTIVE_MODE, root.getInt("activeMode").coerceIn(0, 2))
@@ -454,6 +459,7 @@ class LauncherPrefs(context: Context) {
         private const val KEY_SHOW_CLOCK = "show_clock"
         private const val KEY_CLOCK_STYLE = "clock_style"
         private const val KEY_ZEN_MODE_V6 = "zen_aod_mode_v6"
+        private const val KEY_CURVED_3D = "curved_3d_drum"
         private const val KEY_SHOW_BATTERY = "show_battery"
         private const val KEY_HIDE_STATUS_BAR_V5 = "hide_status_bar_v5"
         private const val KEY_PIXEL_SHIFT = "pixel_shift_enabled"
@@ -466,8 +472,8 @@ class LauncherPrefs(context: Context) {
         private const val KEY_AUTO_LAUNCH = "auto_launch_single"
         private const val KEY_SEARCH_HIDDEN = "search_hidden_apps"
         private const val KEY_DYNAMIC_FAVS = "use_dynamic_favorites"
-        private const val KEY_TEXT_SIZE_V6 = "text_size_sp_v6"
-        private const val KEY_ROW_PADDING_V6 = "row_padding_dp_v6"
+        private const val KEY_TEXT_SIZE_V7 = "text_size_sp_v7"
+        private const val KEY_ROW_PADDING_V7 = "row_padding_dp_v7"
         private const val KEY_FONT_STYLE = "font_style"
         private const val KEY_ACCENT_COLOR = "accent_color"
         private const val KEY_ACTIVE_MODE = "active_mode"
