@@ -549,4 +549,29 @@ class MainActivity : AppCompatActivity() {
             val row = rows[position]
             return when (row) {
                 is ListRow.Header -> {
-                    val tv = (convertView as? TextView) ?: TextView(this@MainActivity).apply 
+                    val tv = (convertView as? TextView) ?: TextView(this@MainActivity).apply {
+                        setTextColor(Color.parseColor("#555555"))
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                        setPadding(dp(22), dp(14), dp(12), dp(4))
+                    }
+                    tv.text = row.title
+                    tv
+                }
+                is ListRow.App -> {
+                    val tv = (convertView as? TextView) ?: TextView(this@MainActivity).apply {
+                        typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+                        setPadding(dp(22), dp(9), dp(12), dp(9))
+                    }
+                    tv.text = row.entry.label
+                    tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.textSizeSp)
+                    tv.setTextColor(
+                        if (row.isFavoriteSection) Color.WHITE else Color.parseColor("#E6E6E6")
+                    )
+                    tv
+                }
+            }
+        }
+    }
+}
+
