@@ -3,12 +3,16 @@ package de.minimal.oledlauncher
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Color
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Calendar
 
 class LauncherPrefs(context: Context) {
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences("oled_launcher_prefs", Context.MODE_PRIVATE)
 
+    // --- Always-On & Darstellung ---
     var showClock: Boolean
         get() = prefs.getBoolean(KEY_SHOW_CLOCK, true)
         set(value) = prefs.edit().putBoolean(KEY_SHOW_CLOCK, value).apply()
@@ -26,13 +30,27 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_SHOW_BATTERY, true)
         set(value) = prefs.edit().putBoolean(KEY_SHOW_BATTERY, value).apply()
 
+    // Ab v5 standardmäßig true für echten Always-On-Look ohne doppelte Uhr
     var hideStatusBar: Boolean
-        get() = prefs.getBoolean(KEY_HIDE_STATUS_BAR, false)
-        set(value) = prefs.edit().putBoolean(KEY_HIDE_STATUS_BAR, value).apply()
+        get() = prefs.getBoolean(KEY_HIDE_STATUS_BAR_V5, true)
+        set(value) = prefs.edit().putBoolean(KEY_HIDE_STATUS_BAR_V5, value).apply()
+
+    var pixelShiftEnabled: Boolean
+        get() = prefs.getBoolean(KEY_PIXEL_SHIFT, true)
+        set(value) = prefs.edit().putBoolean(KEY_PIXEL_SHIFT, value).apply()
+
+    // Helligkeit aller Elemente außer der Uhr (25..100, Standard 55%)
+    var ambientDimPercent: Int
+        get() = prefs.getInt(KEY_AMBIENT_DIM, 55).coerceIn(25, 100)
+        set(value) = prefs.edit().putInt(KEY_AMBIENT_DIM, value.coerceIn(25, 100)).apply()
 
     var centerAlign: Boolean
         get() = prefs.getBoolean(KEY_CENTER_ALIGN, false)
         set(value) = prefs.edit().putBoolean(KEY_CENTER_ALIGN, value).apply()
+
+    var leftHandedMode: Boolean
+        get() = prefs.getBoolean(KEY_LEFT_HANDED, false)
+        set(value) = prefs.edit().putBoolean(KEY_LEFT_HANDED, value).apply()
 
     var touchGlowEnabled: Boolean
         get() = prefs.getBoolean(KEY_TOUCH_GLOW, false)
@@ -50,13 +68,21 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_LAUNCH, false)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_LAUNCH, value).apply()
 
+    var searchHiddenApps: Boolean
+        get() = prefs.getBoolean(KEY_SEARCH_HIDDEN, true)
+        set(value) = prefs.edit().putBoolean(KEY_SEARCH_HIDDEN, value).apply()
+
+    var useDynamicFavorites: Boolean
+        get() = prefs.getBoolean(KEY_DYNAMIC_FAVS, false)
+        set(value) = prefs.edit().putBoolean(KEY_DYNAMIC_FAVS, value).apply()
+
     var textSizeSp: Float
-        get() = prefs.getFloat(KEY_TEXT_SIZE, 20f)
-        set(value) = prefs.edit().putFloat(KEY_TEXT_SIZE, value.coerceIn(14f, 30f)).apply()
+        get() = prefs.getFloat(KEY_TEXT_SIZE_V5, 18.5f)
+        set(value) = prefs.edit().putFloat(KEY_TEXT_SIZE_V5, value.coerceIn(14f, 30f)).apply()
 
     var rowPaddingDp: Int
-        get() = prefs.getInt(KEY_ROW_PADDING, 10)
-        set(value) = prefs.edit().putInt(KEY_ROW_PADDING, value.coerceIn(5, 18)).apply()
+        get() = prefs.getInt(KEY_ROW_PADDING_V5, 8)
+        set(value) = prefs.edit().putInt(KEY_ROW_PADDING_V5, value.coerceIn(4, 18)).apply()
 
     // 0 = Space Grotesk (Clean), 1 = JetBrains Mono (Tech), 2 = Editorial Serif
     var fontStyle: Int
@@ -67,28 +93,104 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getInt(KEY_ACCENT_COLOR, Color.WHITE)
         set(value) = prefs.edit().putInt(KEY_ACCENT_COLOR, value).apply()
 
-    var swipeLeftApp: String?
+    // --- Modi, Zeitplan, Akku-Eco, Bremse & Tages-Anker ---
+    // 0 = Alltag, 1 = Fokus, 2 = Nacht (Rotlicht)
+    var activeMode: Int
+        get() = prefs.getInt(KEY_ACTIVE_MODE, MODE_NORMAL).coerceIn(0, 2)
+        set(value) = prefs.edit().putInt(KEY_ACTIVE_MODE, value.coerceIn(0, 2)).apply()
+
+    var autoNightEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_NIGHT, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_NIGHT, value).apply()
+
+    var nightStartHour: Int
+        get() = prefs.getInt(KEY_NIGHT_START, 22).coerceIn(0, 23)
+        set(value) = prefs.edit().putInt(KEY_NIGHT_START, value.coerceIn(0, 23)).apply()
+
+    var nightEndHour: Int
+        get() = prefs.getInt(KEY_NIGHT_END, 6).coerceIn(0, 23)
+        set(value) = prefs.edit().putInt(KEY_NIGHT_END, value.coerceIn(0, 23)).apply()
+
+    var autoBatteryEco: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_ECO, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_ECO, value).apply()
+
+    var pauseSeconds: Int
+        get() = prefs.getInt(KEY_PAUSE_SECONDS, 4).coerceIn(2, 10)
+        set(value) = prefs.edit().putInt(KEY_PAUSE_SECONDS, value.coerceIn(2, 10)).apply()
+
+    var dailyAnchor: String
+        get() = prefs.getString(KEY_DAILY_ANCHOR, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_DAILY_ANCHOR, value.trim()).apply()
+
+    // --- Gesten (App-Key ODER Hardware-Action-Konstante) ---
+    var swipeLeftAction: String?
         get() = prefs.getString(KEY_SWIPE_LEFT, null)
         set(value) = prefs.edit().putString(KEY_SWIPE_LEFT, value).apply()
 
-    var swipeRightApp: String?
+    var swipeRightAction: String?
         get() = prefs.getString(KEY_SWIPE_RIGHT, null)
         set(value) = prefs.edit().putString(KEY_SWIPE_RIGHT, value).apply()
+
+    var clockDoubleTapAction: String?
+        get() = prefs.getString(KEY_CLOCK_DOUBLE_TAP, ACTION_CYCLE_MODE)
+        set(value) = prefs.edit().putString(KEY_CLOCK_DOUBLE_TAP, value).apply()
 
     var askedDefaultLauncher: Boolean
         get() = prefs.getBoolean(KEY_ASKED_DEFAULT, false)
         set(value) = prefs.edit().putBoolean(KEY_ASKED_DEFAULT, value).apply()
 
-    fun getFavorites(): List<String> {
-        val raw = prefs.getString(KEY_FAVORITES, "") ?: ""
+    // --- Modus-Helfer ---
+    fun isNightEffective(): Boolean {
+        if (activeMode == MODE_NIGHT) return true
+        if (!autoNightEnabled) return false
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val start = nightStartHour
+        val end = nightEndHour
+        return if (start == end) {
+            false
+        } else if (start > end) {
+            hour >= start || hour < end
+        } else {
+            hour in start until end
+        }
+    }
+
+    fun isFocusEffective(): Boolean = activeMode == MODE_FOCUS
+
+    fun cycleMode(): Int {
+        val next = (activeMode + 1) % 3
+        activeMode = next
+        return next
+    }
+
+    fun modeDisplayName(mode: Int = activeMode): String = when (mode) {
+        MODE_FOCUS -> "Fokus"
+        MODE_NIGHT -> "Nacht"
+        else -> "Alltag"
+    }
+
+    // --- Favoriten (Alltag & Fokus getrennt) ---
+    fun getFavorites(): List<String> = readOrderedList(KEY_FAVORITES)
+
+    fun isFavorite(componentKey: String): Boolean = getFavorites().contains(componentKey)
+
+    fun toggleFavorite(componentKey: String): Boolean = toggleOrderedList(KEY_FAVORITES, componentKey)
+
+    fun getFocusFavorites(): List<String> = readOrderedList(KEY_FOCUS_FAVORITES)
+
+    fun isFocusFavorite(componentKey: String): Boolean = getFocusFavorites().contains(componentKey)
+
+    fun toggleFocusFavorite(componentKey: String): Boolean = toggleOrderedList(KEY_FOCUS_FAVORITES, componentKey)
+
+    private fun readOrderedList(key: String): List<String> {
+        val raw = prefs.getString(key, "") ?: ""
         if (raw.isBlank()) return emptyList()
         return raw.split("\n").filter { it.isNotBlank() }
     }
 
-    fun isFavorite(componentKey: String): Boolean = getFavorites().contains(componentKey)
-
-    fun toggleFavorite(componentKey: String): Boolean {
-        val list = getFavorites().toMutableList()
+    private fun toggleOrderedList(key: String, componentKey: String): Boolean {
+        val list = readOrderedList(key).toMutableList()
         val added = if (list.contains(componentKey)) {
             list.remove(componentKey)
             false
@@ -96,10 +198,11 @@ class LauncherPrefs(context: Context) {
             list.add(componentKey)
             true
         }
-        prefs.edit().putString(KEY_FAVORITES, list.joinToString("\n")).apply()
+        prefs.edit().putString(key, list.joinToString("\n")).apply()
         return added
     }
 
+    // --- Dauerhaft ausgeblendete Apps ---
     fun getHiddenApps(): Set<String> =
         prefs.getStringSet(KEY_HIDDEN, emptySet())?.toSet() ?: emptySet()
 
@@ -108,9 +211,11 @@ class LauncherPrefs(context: Context) {
     fun hideApp(componentKey: String) {
         val updated = getHiddenApps().toMutableSet()
         updated.add(componentKey)
-        prefs.edit().putStringSet(KEY_HIDDEN, updated).apply()
         val favs = getFavorites().filterNot { it == componentKey }
-        prefs.edit().putString(KEY_FAVORITES, favs.joinToString("\n")).apply()
+        prefs.edit()
+            .putStringSet(KEY_HIDDEN, updated)
+            .putString(KEY_FAVORITES, favs.joinToString("\n"))
+            .apply()
     }
 
     fun unhideApp(componentKey: String) {
@@ -119,6 +224,45 @@ class LauncherPrefs(context: Context) {
         prefs.edit().putStringSet(KEY_HIDDEN, updated).apply()
     }
 
+    // --- Fokus-Modus: blockierte Ablenkungs-Apps ---
+    fun getFocusBlockedApps(): Set<String> =
+        prefs.getStringSet(KEY_FOCUS_BLOCKED, emptySet())?.toSet() ?: emptySet()
+
+    fun isFocusBlocked(componentKey: String): Boolean = getFocusBlockedApps().contains(componentKey)
+
+    fun toggleFocusBlocked(componentKey: String): Boolean {
+        val updated = getFocusBlockedApps().toMutableSet()
+        val added = if (updated.contains(componentKey)) {
+            updated.remove(componentKey)
+            false
+        } else {
+            updated.add(componentKey)
+            true
+        }
+        prefs.edit().putStringSet(KEY_FOCUS_BLOCKED, updated).apply()
+        return added
+    }
+
+    // --- Achtsamkeits-Bremse pro App ---
+    fun getPausedApps(): Set<String> =
+        prefs.getStringSet(KEY_PAUSED_APPS, emptySet())?.toSet() ?: emptySet()
+
+    fun isPausedApp(componentKey: String): Boolean = getPausedApps().contains(componentKey)
+
+    fun togglePausedApp(componentKey: String): Boolean {
+        val updated = getPausedApps().toMutableSet()
+        val added = if (updated.contains(componentKey)) {
+            updated.remove(componentKey)
+            false
+        } else {
+            updated.add(componentKey)
+            true
+        }
+        prefs.edit().putStringSet(KEY_PAUSED_APPS, updated).apply()
+        return added
+    }
+
+    // --- Umbenennungen ---
     fun getCustomLabel(componentKey: String): String? =
         prefs.getString(KEY_RENAME_PREFIX + componentKey, null)
 
@@ -132,26 +276,222 @@ class LauncherPrefs(context: Context) {
         editor.apply()
     }
 
+    // --- Lokaler Nutzungszähler (100% offline, ohne UsageStats-Berechtigung) ---
+    fun recordAppLaunch(componentKey: String) {
+        val count = getLaunchCount(componentKey) + 1
+        prefs.edit().putInt(KEY_USAGE_PREFIX + componentKey, count).apply()
+    }
+
+    fun getLaunchCount(componentKey: String): Int =
+        prefs.getInt(KEY_USAGE_PREFIX + componentKey, 0)
+
+    fun getTopUsedApps(limit: Int = 5): List<String> {
+        return prefs.all.entries
+            .filter { it.key.startsWith(KEY_USAGE_PREFIX) && (it.value as? Int ?: 0) > 0 }
+            .sortedByDescending { it.value as Int }
+            .take(limit)
+            .map { it.key.removePrefix(KEY_USAGE_PREFIX) }
+    }
+
+    // --- Lokales JSON-Backup (Export / Import) ---
+    fun exportToJson(): String {
+        val root = JSONObject()
+        root.put("version", 5)
+        root.put("showClock", showClock)
+        root.put("clockStyle", clockStyle)
+        root.put("zenMode", zenMode)
+        root.put("showBattery", showBattery)
+        root.put("hideStatusBar", hideStatusBar)
+        root.put("pixelShiftEnabled", pixelShiftEnabled)
+        root.put("ambientDimPercent", ambientDimPercent)
+        root.put("centerAlign", centerAlign)
+        root.put("leftHandedMode", leftHandedMode)
+        root.put("touchGlowEnabled", touchGlowEnabled)
+        root.put("blurEnabled", blurEnabled)
+        root.put("hapticFeedback", hapticFeedback)
+        root.put("autoLaunchSingleResult", autoLaunchSingleResult)
+        root.put("searchHiddenApps", searchHiddenApps)
+        root.put("useDynamicFavorites", useDynamicFavorites)
+        root.put("textSizeSp", textSizeSp.toDouble())
+        root.put("rowPaddingDp", rowPaddingDp)
+        root.put("fontStyle", fontStyle)
+        root.put("accentColor", accentColor)
+        root.put("activeMode", activeMode)
+        root.put("autoNightEnabled", autoNightEnabled)
+        root.put("nightStartHour", nightStartHour)
+        root.put("nightEndHour", nightEndHour)
+        root.put("autoBatteryEco", autoBatteryEco)
+        root.put("pauseSeconds", pauseSeconds)
+        root.put("dailyAnchor", dailyAnchor)
+        root.put("swipeLeftAction", swipeLeftAction ?: JSONObject.NULL)
+        root.put("swipeRightAction", swipeRightAction ?: JSONObject.NULL)
+        root.put("clockDoubleTapAction", clockDoubleTapAction ?: JSONObject.NULL)
+
+        root.put("favorites", JSONArray(getFavorites()))
+        root.put("focusFavorites", JSONArray(getFocusFavorites()))
+        root.put("hiddenApps", JSONArray(getHiddenApps().toList()))
+        root.put("focusBlockedApps", JSONArray(getFocusBlockedApps().toList()))
+        root.put("pausedApps", JSONArray(getPausedApps().toList()))
+
+        val renames = JSONObject()
+        val usage = JSONObject()
+        for ((k, v) in prefs.all) {
+            if (k.startsWith(KEY_RENAME_PREFIX) && v is String) {
+                renames.put(k.removePrefix(KEY_RENAME_PREFIX), v)
+            } else if (k.startsWith(KEY_USAGE_PREFIX) && v is Int) {
+                usage.put(k.removePrefix(KEY_USAGE_PREFIX), v)
+            }
+        }
+        root.put("customLabels", renames)
+        root.put("usageCounts", usage)
+        return root.toString(2)
+    }
+
+    fun importFromJson(raw: String): Boolean {
+        return try {
+            val root = JSONObject(raw)
+            val editor = prefs.edit()
+
+            // Alte Umbenennungen & Nutzungszähler bereinigen
+            for (k in prefs.all.keys) {
+                if (k.startsWith(KEY_RENAME_PREFIX) || k.startsWith(KEY_USAGE_PREFIX)) {
+                    editor.remove(k)
+                }
+            }
+
+            if (root.has("showClock")) editor.putBoolean(KEY_SHOW_CLOCK, root.getBoolean("showClock"))
+            if (root.has("clockStyle")) editor.putInt(KEY_CLOCK_STYLE, root.getInt("clockStyle").coerceIn(0, 3))
+            if (root.has("zenMode")) editor.putBoolean(KEY_ZEN_MODE, root.getBoolean("zenMode"))
+            if (root.has("showBattery")) editor.putBoolean(KEY_SHOW_BATTERY, root.getBoolean("showBattery"))
+            if (root.has("hideStatusBar")) editor.putBoolean(KEY_HIDE_STATUS_BAR_V5, root.getBoolean("hideStatusBar"))
+            if (root.has("pixelShiftEnabled")) editor.putBoolean(KEY_PIXEL_SHIFT, root.getBoolean("pixelShiftEnabled"))
+            if (root.has("ambientDimPercent")) editor.putInt(KEY_AMBIENT_DIM, root.getInt("ambientDimPercent").coerceIn(25, 100))
+            if (root.has("centerAlign")) editor.putBoolean(KEY_CENTER_ALIGN, root.getBoolean("centerAlign"))
+            if (root.has("leftHandedMode")) editor.putBoolean(KEY_LEFT_HANDED, root.getBoolean("leftHandedMode"))
+            if (root.has("touchGlowEnabled")) editor.putBoolean(KEY_TOUCH_GLOW, root.getBoolean("touchGlowEnabled"))
+            if (root.has("blurEnabled")) editor.putBoolean(KEY_BLUR_ENABLED, root.getBoolean("blurEnabled"))
+            if (root.has("hapticFeedback")) editor.putBoolean(KEY_HAPTIC, root.getBoolean("hapticFeedback"))
+            if (root.has("autoLaunchSingleResult")) editor.putBoolean(KEY_AUTO_LAUNCH, root.getBoolean("autoLaunchSingleResult"))
+            if (root.has("searchHiddenApps")) editor.putBoolean(KEY_SEARCH_HIDDEN, root.getBoolean("searchHiddenApps"))
+            if (root.has("useDynamicFavorites")) editor.putBoolean(KEY_DYNAMIC_FAVS, root.getBoolean("useDynamicFavorites"))
+            if (root.has("textSizeSp")) editor.putFloat(KEY_TEXT_SIZE_V5, root.getDouble("textSizeSp").toFloat().coerceIn(14f, 30f))
+            if (root.has("rowPaddingDp")) editor.putInt(KEY_ROW_PADDING_V5, root.getInt("rowPaddingDp").coerceIn(4, 18))
+            if (root.has("fontStyle")) editor.putInt(KEY_FONT_STYLE, root.getInt("fontStyle").coerceIn(0, 2))
+            if (root.has("accentColor")) editor.putInt(KEY_ACCENT_COLOR, root.getInt("accentColor"))
+            if (root.has("activeMode")) editor.putInt(KEY_ACTIVE_MODE, root.getInt("activeMode").coerceIn(0, 2))
+            if (root.has("autoNightEnabled")) editor.putBoolean(KEY_AUTO_NIGHT, root.getBoolean("autoNightEnabled"))
+            if (root.has("nightStartHour")) editor.putInt(KEY_NIGHT_START, root.getInt("nightStartHour").coerceIn(0, 23))
+            if (root.has("nightEndHour")) editor.putInt(KEY_NIGHT_END, root.getInt("nightEndHour").coerceIn(0, 23))
+            if (root.has("autoBatteryEco")) editor.putBoolean(KEY_AUTO_ECO, root.getBoolean("autoBatteryEco"))
+            if (root.has("pauseSeconds")) editor.putInt(KEY_PAUSE_SECONDS, root.getInt("pauseSeconds").coerceIn(2, 10))
+            if (root.has("dailyAnchor")) editor.putString(KEY_DAILY_ANCHOR, root.optString("dailyAnchor", ""))
+
+            fun optNullable(name: String): String? =
+                if (!root.has(name) || root.isNull(name)) null else root.optString(name, null)
+
+            if (root.has("swipeLeftAction")) editor.putString(KEY_SWIPE_LEFT, optNullable("swipeLeftAction"))
+            if (root.has("swipeRightAction")) editor.putString(KEY_SWIPE_RIGHT, optNullable("swipeRightAction"))
+            if (root.has("clockDoubleTapAction")) editor.putString(KEY_CLOCK_DOUBLE_TAP, optNullable("clockDoubleTapAction"))
+
+            fun readArray(name: String): List<String> {
+                val arr = root.optJSONArray(name) ?: return emptyList()
+                val out = mutableListOf<String>()
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i, "")
+                    if (v.isNotBlank()) out.add(v)
+                }
+                return out
+            }
+
+            if (root.has("favorites")) editor.putString(KEY_FAVORITES, readArray("favorites").joinToString("\n"))
+            if (root.has("focusFavorites")) editor.putString(KEY_FOCUS_FAVORITES, readArray("focusFavorites").joinToString("\n"))
+            if (root.has("hiddenApps")) editor.putStringSet(KEY_HIDDEN, readArray("hiddenApps").toSet())
+            if (root.has("focusBlockedApps")) editor.putStringSet(KEY_FOCUS_BLOCKED, readArray("focusBlockedApps").toSet())
+            if (root.has("pausedApps")) editor.putStringSet(KEY_PAUSED_APPS, readArray("pausedApps").toSet())
+
+            val renames = root.optJSONObject("customLabels")
+            if (renames != null) {
+                val it = renames.keys()
+                while (it.hasNext()) {
+                    val k = it.next()
+                    val v = renames.optString(k, "")
+                    if (v.isNotBlank()) editor.putString(KEY_RENAME_PREFIX + k, v)
+                }
+            }
+
+            val usage = root.optJSONObject("usageCounts")
+            if (usage != null) {
+                val it = usage.keys()
+                while (it.hasNext()) {
+                    val k = it.next()
+                    val v = usage.optInt(k, 0)
+                    if (v > 0) editor.putInt(KEY_USAGE_PREFIX + k, v)
+                }
+            }
+
+            editor.apply()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     companion object {
+        const val MODE_NORMAL = 0
+        const val MODE_FOCUS = 1
+        const val MODE_NIGHT = 2
+
+        const val ACTION_FLASHLIGHT = "__action_flashlight__"
+        const val ACTION_CYCLE_MODE = "__action_cycle_mode__"
+        const val ACTION_SEARCH = "__action_search__"
+        const val ACTION_NOTIFICATIONS = "__action_notifications__"
+
+        val BUILTIN_ACTIONS: List<Pair<String, String>> = listOf(
+            ACTION_FLASHLIGHT to "Aktion: Taschenlampe an/aus",
+            ACTION_CYCLE_MODE to "Aktion: Modus wechseln (Alltag / Fokus / Nacht)",
+            ACTION_SEARCH to "Aktion: App-Suche öffnen",
+            ACTION_NOTIFICATIONS to "Aktion: Benachrichtigungen öffnen"
+        )
+
+        fun actionLabel(key: String?): String? =
+            BUILTIN_ACTIONS.firstOrNull { it.first == key }?.second
+
         private const val KEY_SHOW_CLOCK = "show_clock"
         private const val KEY_CLOCK_STYLE = "clock_style"
         private const val KEY_ZEN_MODE = "zen_aod_mode"
         private const val KEY_SHOW_BATTERY = "show_battery"
-        private const val KEY_HIDE_STATUS_BAR = "hide_status_bar"
+        private const val KEY_HIDE_STATUS_BAR_V5 = "hide_status_bar_v5"
+        private const val KEY_PIXEL_SHIFT = "pixel_shift_enabled"
+        private const val KEY_AMBIENT_DIM = "ambient_dim_percent"
         private const val KEY_CENTER_ALIGN = "center_align"
+        private const val KEY_LEFT_HANDED = "left_handed_mode"
         private const val KEY_TOUCH_GLOW = "touch_glow_enabled_v4"
         private const val KEY_BLUR_ENABLED = "blur_enabled"
         private const val KEY_HAPTIC = "haptic_feedback"
         private const val KEY_AUTO_LAUNCH = "auto_launch_single"
-        private const val KEY_TEXT_SIZE = "text_size_sp"
-        private const val KEY_ROW_PADDING = "row_padding_dp"
+        private const val KEY_SEARCH_HIDDEN = "search_hidden_apps"
+        private const val KEY_DYNAMIC_FAVS = "use_dynamic_favorites"
+        private const val KEY_TEXT_SIZE_V5 = "text_size_sp_v5"
+        private const val KEY_ROW_PADDING_V5 = "row_padding_dp_v5"
         private const val KEY_FONT_STYLE = "font_style"
         private const val KEY_ACCENT_COLOR = "accent_color"
+        private const val KEY_ACTIVE_MODE = "active_mode"
+        private const val KEY_AUTO_NIGHT = "auto_night_enabled"
+        private const val KEY_NIGHT_START = "night_start_hour"
+        private const val KEY_NIGHT_END = "night_end_hour"
+        private const val KEY_AUTO_ECO = "auto_battery_eco"
+        private const val KEY_PAUSE_SECONDS = "pause_seconds"
+        private const val KEY_DAILY_ANCHOR = "daily_anchor"
         private const val KEY_SWIPE_LEFT = "swipe_left_app"
         private const val KEY_SWIPE_RIGHT = "swipe_right_app"
+        private const val KEY_CLOCK_DOUBLE_TAP = "clock_double_tap_action"
         private const val KEY_ASKED_DEFAULT = "asked_default_launcher"
         private const val KEY_FAVORITES = "favorites_ordered"
+        private const val KEY_FOCUS_FAVORITES = "focus_favorites_ordered"
         private const val KEY_HIDDEN = "hidden_apps"
+        private const val KEY_FOCUS_BLOCKED = "focus_blocked_apps"
+        private const val KEY_PAUSED_APPS = "paused_apps"
         private const val KEY_RENAME_PREFIX = "rename_"
+        private const val KEY_USAGE_PREFIX = "usage_"
     }
 }

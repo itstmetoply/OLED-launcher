@@ -1,6 +1,7 @@
 package de.minimal.oledlauncher
 
 import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -9,13 +10,17 @@ import android.graphics.RadialGradient
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.os.Build
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.widget.TextView
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -56,6 +61,46 @@ class SpringValue(
 }
 
 object MotionKit {
+
+    private var torchEnabled: Boolean = false
+
+    fun toggleFlashlight(context: Context): Boolean? {
+        return try {
+            val cm = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return null
+            var targetId: String? = null
+            for (id in cm.cameraIdList) {
+                val chars = cm.getCameraCharacteristics(id)
+                val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                val facing = chars.get(CameraCharacteristics.LENS_FACING)
+                if (hasFlash && facing == CameraCharacteristics.LENS_FACING_BACK) {
+                    targetId = id
+                    break
+                } else if (hasFlash && targetId == null) {
+                    targetId = id
+                }
+            }
+            val camId = targetId ?: return null
+            val next = !torchEnabled
+            cm.setTorchMode(camId, next)
+            torchEnabled = next
+            next
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @SuppressLint("WrongConstant", "PrivateApi")
+    fun expandNotifications(context: Context): Boolean {
+        return try {
+            val service = context.getSystemService("statusbar") ?: return false
+            val clazz = Class.forName("android.app.StatusBarManager")
+            val method = clazz.getMethod("expandNotificationsPanel")
+            method.invoke(service)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     fun animateBlur(target: View?, blurIn: Boolean, enabled: Boolean) {
         if (target == null) return
@@ -113,12 +158,12 @@ object MotionKit {
         view.animate()
             .scaleX(0.955f)
             .scaleY(0.955f)
-            .setDuration(65L)
+            .setDuration(60L)
             .withEndAction {
                 view.animate()
                     .scaleX(1f)
                     .scaleY(1f)
-                    .setDuration(95L)
+                    .setDuration(90L)
                     .withEndAction {
                         if (tv != null && originalColor != null) {
                             tv.setTextColor(originalColor)
@@ -137,6 +182,71 @@ object MotionKit {
         val g = (Color.green(from) + (Color.green(to) - Color.green(from)) * f).toInt()
         val b = (Color.blue(from) + (Color.blue(to) - Color.blue(from)) * f).toInt()
         return Color.argb(a, r, g, b)
+    }
+}
+
+/**
+ * Langsam atmender Kreis für die Achtsamkeits-Bremse auf reinem OLED-Schwarz.
+ */
+class BreathingCircleView(context: Context, accentColor: Int) : View(context) {
+
+    private var startNanos = 0L
+    private var running = false
+    private var progress = 0f
+
+    private val outerRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = accentColor
+        style = Paint.Style.STROKE
+        strokeWidth = UiKit.dpF(context, 1.8f)
+    }
+
+    private val innerFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = accentColor
+        style = Paint.Style.FILL
+    }
+
+    private val frameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (startNanos == 0L) startNanos = frameTimeNanos
+            val elapsedSec = (frameTimeNanos - startNanos) / 1_000_000_000f
+            progress = (0.5f - 0.5f * kotlin.math.cos(elapsedSec * PI / 2.2).toFloat()).coerceIn(0f, 1f)
+            invalidate()
+            if (running) {
+                Choreographer.getInstance().postFrameCallback(this)
+            }
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        running = true
+        startNanos = 0L
+        Choreographer.getInstance().postFrameCallback(frameCallback)
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        running = false
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val sz = UiKit.dp(context, 148)
+        setMeasuredDimension(sz, sz)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val cx = width / 2f
+        val cy = height / 2f
+        val minR = width * 0.18f
+        val maxR = width * 0.44f
+        val r = minR + (maxR - minR) * progress
+
+        innerFillPaint.alpha = (18 + progress * 34).toInt().coerceIn(0, 255)
+        canvas.drawCircle(cx, cy, r, innerFillPaint)
+
+        outerRingPaint.alpha = (95 + progress * 145).toInt().coerceIn(0, 255)
+        canvas.drawCircle(cx, cy, r, outerRingPaint)
     }
 }
 

@@ -32,6 +32,22 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+data class LauncherPalette(
+    val clockPrimary: Int,
+    val clockSecondary: Int,
+    val accent: Int,
+    val favText: Int,
+    val appText: Int,
+    val capturedText: Int,
+    val headerText: Int,
+    val metaText: Int,
+    val anchorText: Int,
+    val iconTint: Int,
+    val scrubberRest: Int,
+    val scrubberActiveDim: Int,
+    val divider: Int
+)
+
 object UiKit {
 
     val BG_OLED: Int = Color.BLACK
@@ -40,7 +56,7 @@ object UiKit {
     val BORDER_SUBTLE: Int = Color.parseColor("#1E1E1E")
     val DIVIDER: Int = Color.parseColor("#161616")
     val TEXT_PRIMARY: Int = Color.parseColor("#EAEAEA")
-    val TEXT_APP_AOD: Int = Color.parseColor("#B6B6B6")
+    val TEXT_APP_AOD: Int = Color.parseColor("#9A9A9A")
     val TEXT_SECONDARY: Int = Color.parseColor("#7E7E7E")
     val TEXT_MUTED: Int = Color.parseColor("#424242")
     val DANGER: Int = Color.parseColor("#FF453A")
@@ -65,6 +81,79 @@ object UiKit {
         0 to "Clean",
         2 to "Kompakt"
     )
+
+    val MODE_OPTIONS: List<Pair<Int, String>> = listOf(
+        LauncherPrefs.MODE_NORMAL to "Alltag",
+        LauncherPrefs.MODE_FOCUS to "Fokus",
+        LauncherPrefs.MODE_NIGHT to "Nacht"
+    )
+
+    /**
+     * Berechnet die OLED-Lichtstärken-Staffelung:
+     * Die Uhr ist immer der hellste Punkt; alle übrigen Elemente bleiben ruhiger und sparsamer.
+     */
+    fun resolvePalette(prefs: LauncherPrefs, isNight: Boolean, isEco: Boolean): LauncherPalette {
+        val rawDim = prefs.ambientDimPercent / 100f
+        val dim = (rawDim * if (isEco) 0.72f else 1f).coerceIn(0.18f, 1f)
+
+        if (isNight) {
+            fun red(r: Int, g: Int = 0, b: Int = 0): Int =
+                Color.rgb(r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255))
+
+            val clockR = if (isEco) 180 else 212
+            val favR = (78 + 82 * dim).toInt()
+            val appR = (54 + 68 * dim).toInt()
+            val metaR = (48 + 46 * dim).toInt()
+            return LauncherPalette(
+                clockPrimary = red(clockR, 34, 30),
+                clockSecondary = red((clockR * 0.72f).toInt(), 22, 20),
+                accent = red(235, 58, 48),
+                favText = red(favR, 20, 18),
+                appText = red(appR, 14, 14),
+                capturedText = red(255, 78, 66),
+                headerText = red((38 + 30 * dim).toInt(), 10, 10),
+                metaText = red(metaR, 14, 14),
+                anchorText = red((58 + 48 * dim).toInt(), 16, 16),
+                iconTint = red((42 + 28 * dim).toInt(), 10, 10),
+                scrubberRest = red((28 + 18 * dim).toInt(), 6, 6),
+                scrubberActiveDim = red((64 + 34 * dim).toInt(), 14, 14),
+                divider = red(26, 6, 6)
+            )
+        }
+
+        fun gray(v: Int): Int {
+            val c = v.coerceIn(0, 255)
+            return Color.rgb(c, c, c)
+        }
+
+        val clockP = if (isEco) gray(224) else Color.WHITE
+        val clockS = if (isEco) gray(168) else gray(208)
+        val accentNow = if (isEco) gray(185) else prefs.accentColor
+
+        val favG = (88 + 110 * dim).toInt()      // bei 55% -> ~148 (#949494)
+        val appG = (56 + 102 * dim).toInt()      // bei 55% -> ~112 (#707070)
+        val metaG = (46 + 64 * dim).toInt()      // bei 55% -> ~81  (#515151)
+        val headerG = (34 + 42 * dim).toInt()    // bei 55% -> ~57
+        val iconG = (36 + 38 * dim).toInt()      // bei 55% -> ~57
+        val scrubRestG = (22 + 22 * dim).toInt() // bei 55% -> ~34 (#222222)
+        val scrubDimG = (52 + 44 * dim).toInt()
+
+        return LauncherPalette(
+            clockPrimary = clockP,
+            clockSecondary = clockS,
+            accent = accentNow,
+            favText = gray(favG),
+            appText = gray(appG),
+            capturedText = Color.WHITE,
+            headerText = gray(headerG),
+            metaText = gray(metaG),
+            anchorText = gray((58 + 66 * dim).toInt()),
+            iconTint = gray(iconG),
+            scrubberRest = gray(scrubRestG),
+            scrubberActiveDim = gray(scrubDimG),
+            divider = gray(22)
+        )
+    }
 
     private val fontCache = mutableMapOf<String, Typeface>()
 
@@ -102,13 +191,20 @@ object UiKit {
             )
         }
 
-    fun applyOledSystemBars(activity: Activity, hideStatusBar: Boolean = false) {
+    fun applyOledSystemBars(activity: Activity, hideStatusBar: Boolean = true) {
         val window = activity.window
         WindowCompat.setDecorFitsSystemWindows(window, false)
         @Suppress("DEPRECATION")
         window.statusBarColor = Color.BLACK
         @Suppress("DEPRECATION")
         window.navigationBarColor = Color.BLACK
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val lp = window.attributes
+            lp.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            window.attributes = lp
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
@@ -225,13 +321,13 @@ object UiKit {
         val wrapper = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = topSheetDrawable(context, 26f)
-            setPadding(dp(context, 20), dp(context, 10), dp(context, 20), dp(context, 28))
+            setPadding(dp(context, 20), dp(context, 10), dp(context, 20), dp(context, 26))
         }
 
         val handleZone = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, dp(context, 4), 0, dp(context, 16))
+            setPadding(0, dp(context, 4), 0, dp(context, 14))
         }
         val handle = View(context).apply {
             background = pillDrawable(context, Color.parseColor("#343434"))
@@ -299,7 +395,7 @@ object UiKit {
             wrapper.animate()
                 .translationY(0f)
                 .alpha(1f)
-                .setDuration(240L)
+                .setDuration(230L)
                 .setInterpolator(DecelerateInterpolator(2.3f))
                 .start()
         }
@@ -308,7 +404,7 @@ object UiKit {
 }
 
 enum class IconType {
-    SEARCH, SETTINGS, BACK, CLOSE, STAR, STAR_FILLED, EDIT, HIDE, INFO, TRASH, CHEVRON, HOME
+    SEARCH, SETTINGS, BACK, CLOSE, STAR, STAR_FILLED, EDIT, HIDE, INFO, TRASH, CHEVRON, HOME, PAUSE, FOCUS
 }
 
 class LineIconView(
@@ -321,7 +417,7 @@ class LineIconView(
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = tint
         style = Paint.Style.STROKE
-        strokeWidth = UiKit.dpF(context, 1.6f)
+        strokeWidth = UiKit.dpF(context, 1.55f)
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
@@ -443,6 +539,15 @@ class LineIconView(
                 path.lineTo(w * 0.72f, h * 0.80f)
                 path.lineTo(w * 0.72f, h * 0.46f)
                 canvas.drawPath(path, strokePaint)
+            }
+            IconType.PAUSE -> {
+                canvas.drawCircle(w * 0.50f, h * 0.50f, w * 0.36f, strokePaint)
+                canvas.drawLine(w * 0.50f, h * 0.50f, w * 0.50f, h * 0.28f, strokePaint)
+                canvas.drawLine(w * 0.50f, h * 0.50f, w * 0.66f, h * 0.58f, strokePaint)
+            }
+            IconType.FOCUS -> {
+                canvas.drawCircle(w * 0.50f, h * 0.50f, w * 0.34f, strokePaint)
+                canvas.drawCircle(w * 0.50f, h * 0.50f, w * 0.10f, fillPaint)
             }
         }
     }

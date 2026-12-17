@@ -9,22 +9,22 @@ import android.util.TypedValue
 import android.view.View
 
 /**
- * Prozedurale 5x7-Dot-Matrix-Uhr im Industrial/Nothing-Stil.
+ * Prozedurale 5x7-Dot-Matrix-Uhr – hellster Lichtanker auf dem Display.
  */
 class DotClockView(context: Context) : View(context) {
 
     private var timeText: String = "00:00"
-    private var dotPitchPx: Float = UiKit.dpF(context, 6.0f)
-    private var dotRadiusPx: Float = UiKit.dpF(context, 2.1f)
+    private var dotPitchPx: Float = UiKit.dpF(context, 6.4f)
+    private var dotRadiusPx: Float = UiKit.dpF(context, 2.25f)
     private var charGapCols: Float = 1.35f
 
     private val litPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E6E6E6")
+        color = Color.WHITE
         style = Paint.Style.FILL
     }
 
     private val unlitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#131313")
+        color = Color.parseColor("#111111")
         style = Paint.Style.FILL
     }
 
@@ -41,14 +41,21 @@ class DotClockView(context: Context) : View(context) {
         }
     }
 
+    fun setColors(primary: Int, accent: Int, unlit: Int = Color.parseColor("#111111")) {
+        litPaint.color = primary
+        colonPaint.color = accent
+        unlitPaint.color = unlit
+        invalidate()
+    }
+
     fun setAccentColor(color: Int) {
         colonPaint.color = color
         invalidate()
     }
 
     fun setCompactScale(scale: Float) {
-        dotPitchPx = UiKit.dpF(context, 6.0f * scale)
-        dotRadiusPx = UiKit.dpF(context, 2.1f * scale)
+        dotPitchPx = UiKit.dpF(context, 6.4f * scale)
+        dotRadiusPx = UiKit.dpF(context, 2.25f * scale)
         requestLayout()
         invalidate()
     }
@@ -97,7 +104,7 @@ class DotClockView(context: Context) : View(context) {
                         else -> null
                     }
                     if (p != null) {
-                        val r = if (active) dotRadiusPx else dotRadiusPx * 0.65f
+                        val r = if (active) dotRadiusPx else dotRadiusPx * 0.62f
                         canvas.drawCircle(cx, cy, r, p)
                     }
                 }
@@ -124,7 +131,7 @@ class DotClockView(context: Context) : View(context) {
 }
 
 /**
- * Zweizeilige Always-On-Display Uhr (Stunden groß oben, Minuten direkt darunter + Akzentpunkt).
+ * Zweizeilige, zentrierte Always-On-Display Uhr – hellster Anker auf dem Screen.
  */
 class StackedClockView(context: Context) : View(context) {
 
@@ -133,13 +140,15 @@ class StackedClockView(context: Context) : View(context) {
     private var scaleFactor: Float = 1f
 
     private val hourPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#ECECEC")
+        color = Color.WHITE
+        textAlign = Paint.Align.CENTER
         typeface = UiKit.typefaceFor(context, 0, bold = false)
         letterSpacing = -0.04f
     }
 
     private val minutePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#9A9A9A")
+        color = Color.parseColor("#D6D6D6")
+        textAlign = Paint.Align.CENTER
         typeface = UiKit.typefaceFor(context, 0, bold = true)
         letterSpacing = -0.04f
     }
@@ -156,7 +165,7 @@ class StackedClockView(context: Context) : View(context) {
     private fun applySizes() {
         val px = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_SP,
-            50f * scaleFactor,
+            58f * scaleFactor,
             resources.displayMetrics
         )
         hourPaint.textSize = px
@@ -175,6 +184,13 @@ class StackedClockView(context: Context) : View(context) {
         }
     }
 
+    fun setColors(primary: Int, secondary: Int, accent: Int) {
+        hourPaint.color = primary
+        minutePaint.color = secondary
+        dotPaint.color = accent
+        invalidate()
+    }
+
     fun setAccentColor(color: Int) {
         dotPaint.color = color
         invalidate()
@@ -189,10 +205,10 @@ class StackedClockView(context: Context) : View(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val textW = maxOf(hourPaint.measureText(hours), minutePaint.measureText(minutes))
-        val dotSpace = UiKit.dpF(context, 14f * scaleFactor)
-        val lineH = hourPaint.textSize * 0.88f
+        val dotSpace = UiKit.dpF(context, 22f * scaleFactor)
+        val lineH = hourPaint.textSize * 0.86f
         val totalW = (textW + dotSpace + paddingLeft + paddingRight).toInt()
-        val totalH = (lineH * 2f + UiKit.dpF(context, 6f * scaleFactor) + paddingTop + paddingBottom).toInt()
+        val totalH = (lineH * 2f + UiKit.dpF(context, 4f * scaleFactor) + paddingTop + paddingBottom).toInt()
         setMeasuredDimension(
             resolveSize(totalW.coerceAtLeast(1), widthMeasureSpec),
             resolveSize(totalH.coerceAtLeast(1), heightMeasureSpec)
@@ -200,17 +216,17 @@ class StackedClockView(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        val x = paddingLeft.toFloat()
-        val lineH = hourPaint.textSize * 0.88f
+        val cx = width / 2f
+        val lineH = hourPaint.textSize * 0.86f
         val y1 = paddingTop.toFloat() + lineH * 0.90f
-        val y2 = y1 + lineH * 0.96f
+        val y2 = y1 + lineH * 0.95f
 
-        canvas.drawText(hours, x, y1, hourPaint)
-        canvas.drawText(minutes, x, y2, minutePaint)
+        canvas.drawText(hours, cx, y1, hourPaint)
+        canvas.drawText(minutes, cx, y2, minutePaint)
 
         val minW = minutePaint.measureText(minutes)
-        val dotR = UiKit.dpF(context, 2.7f * scaleFactor)
-        val dotCx = x + minW + UiKit.dpF(context, 7f * scaleFactor)
+        val dotR = UiKit.dpF(context, 2.8f * scaleFactor)
+        val dotCx = cx + minW * 0.5f + UiKit.dpF(context, 7f * scaleFactor)
         val dotCy = y2 - dotR * 1.4f
         canvas.drawCircle(dotCx, dotCy, dotR, dotPaint)
     }
@@ -224,14 +240,15 @@ class BatteryBarView(context: Context) : View(context) {
     private var percent: Int = 100
     private var charging: Boolean = false
     private var accentColor: Int = Color.WHITE
+    private var nightMode: Boolean = false
 
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#181818")
+        color = Color.parseColor("#161616")
         style = Paint.Style.FILL
     }
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#6E6E6E")
+        color = Color.parseColor("#545454")
         style = Paint.Style.FILL
     }
 
@@ -245,23 +262,26 @@ class BatteryBarView(context: Context) : View(context) {
         invalidate()
     }
 
-    fun setAccentColor(color: Int) {
-        accentColor = color
+    fun setStyle(accent: Int, isNight: Boolean) {
+        accentColor = accent
+        nightMode = isNight
+        trackPaint.color = if (isNight) Color.parseColor("#1D0606") else Color.parseColor("#161616")
         updateFillColor()
         invalidate()
     }
 
     private fun updateFillColor() {
         fillPaint.color = when {
+            nightMode -> Color.parseColor("#7A1A1A")
             percent <= 15 && !charging -> Color.parseColor("#FF453A")
             percent <= 25 && !charging -> Color.parseColor("#FFB300")
             charging -> accentColor
-            else -> Color.parseColor("#6E6E6E")
+            else -> Color.parseColor("#545454")
         }
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        setMeasuredDimension(UiKit.dp(context, 68), UiKit.dp(context, 2))
+        setMeasuredDimension(UiKit.dp(context, 74), UiKit.dp(context, 2))
     }
 
     override fun onDraw(canvas: Canvas) {
