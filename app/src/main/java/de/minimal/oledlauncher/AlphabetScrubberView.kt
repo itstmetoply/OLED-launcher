@@ -49,8 +49,8 @@ class AlphabetScrubberView @JvmOverloads constructor(
     private val restArcDepthPx = UiKit.dpF(context, 14f)
     private val maxWaveShiftPx = UiKit.dpF(context, 62f)
     private val waveSigmaPx = UiKit.dpF(context, 78f)
-    private val baseTextPx = spToPx(9.6f)
-    private val maxTextPx = spToPx(24f)
+    private val baseTextPx = spToPx(11.4f)
+    private val maxTextPx = spToPx(25f)
 
     // Magnet startet bereits vor der Mitte (~33% vom Rand nach innen)
     private val magnetEnterFraction = 0.33f
@@ -211,7 +211,7 @@ class AlphabetScrubberView @JvmOverloads constructor(
             val restArcShift = if (curved3d) (depthCos - 0.52f).coerceAtLeast(0f) * restArcDepthPx * 2.0f else 0f
             val drawX = baseX + inwardDir * (restArcShift + lift * maxWaveShiftPx)
 
-            val depthTextFactor = if (curved3d) (0.78f + 0.22f * depthCos) else 1f
+            val depthTextFactor = if (curved3d) (0.86f + 0.14f * depthCos) else 1f
             letterPaint.textSize = (baseTextPx * depthTextFactor) + (maxTextPx - baseTextPx) * lift.coerceIn(0f, 1f)
             letterPaint.typeface = if (lift > 0.38f || isSelected) boldTypeface else regularTypeface
             val col = if (isSelected) {
@@ -219,7 +219,7 @@ class AlphabetScrubberView @JvmOverloads constructor(
             } else {
                 MotionKit.lerpColor(baseColorNow, accentColor, (lift * 0.92f).coerceIn(0f, 1f))
             }
-            val depthAlpha = if (curved3d) (0.42f + 0.58f * depthCos) else 1f
+            val depthAlpha = if (curved3d) (0.58f + 0.42f * depthCos) else 1f
             val finalAlpha = (Color.alpha(col) * depthAlpha * scrubberAlphaScale)
                 .toInt()
                 .coerceIn(if (isSelected) 160 else 20, 255)

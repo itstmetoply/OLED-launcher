@@ -116,7 +116,7 @@ object UiKit {
                 metaText = red(metaR, 14, 14),
                 anchorText = red((56 + 46 * dim).toInt(), 16, 16),
                 iconTint = red((38 + 24 * dim).toInt(), 10, 10),
-                scrubberRest = red((28 + 18 * dim).toInt(), 6, 6),
+                scrubberRest = red((42 + 24 * dim).toInt(), 8, 8),
                 scrubberActiveDim = red((64 + 34 * dim).toInt(), 14, 14),
                 divider = red(24, 6, 6)
             )
@@ -136,7 +136,7 @@ object UiKit {
         val metaG = (42 + 60 * dim).toInt()      // bei 52% -> ~73  (#494949)
         val headerG = (30 + 38 * dim).toInt()    // bei 52% -> ~50
         val iconG = (32 + 34 * dim).toInt()      // bei 52% -> ~50
-        val scrubRestG = (22 + 24 * dim).toInt() // bei 52% -> ~34
+        val scrubRestG = (38 + 34 * dim).toInt() // bei 52% -> ~56 (#383838)
         val scrubDimG = (54 + 44 * dim).toInt()
 
         return LauncherPalette(

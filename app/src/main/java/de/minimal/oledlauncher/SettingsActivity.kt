@@ -45,6 +45,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var swipeLeftSubtitle: TextView
     private lateinit var swipeRightSubtitle: TextView
     private lateinit var clockDoubleTapSubtitle: TextView
+    private lateinit var notifAccessSubtitle: TextView
 
     private val accentSwitches = mutableListOf<OledSwitchView>()
     private val accentSliders = mutableListOf<SeekBar>()
@@ -95,6 +96,13 @@ class SettingsActivity : AppCompatActivity() {
         refreshDynamicUi()
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::notifAccessSubtitle.isInitialized) {
+            refreshDynamicUi()
+        }
+    }
+
     private fun buildUi(): View {
         scrollView = ScrollView(this).apply {
             setBackgroundColor(UiKit.BG_OLED)
@@ -140,7 +148,7 @@ class SettingsActivity : AppCompatActivity() {
             typeface = UiKit.typefaceFor(this@SettingsActivity, 0, bold = false)
         })
         titleCol.addView(TextView(this).apply {
-            text = "OLED LAUNCHER · AOD CURVE V5.3"
+            text = "OLED LAUNCHER · AOD NOTIF V5.4"
             setTextColor(UiKit.TEXT_MUTED)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
             typeface = UiKit.monoTypeface(this@SettingsActivity, bold = false)
@@ -270,6 +278,94 @@ class SettingsActivity : AppCompatActivity() {
         anchorSubtitle = anchorSub
         modeCard.addView(anchorRow)
         rootContainer.addView(modeCard)
+
+        // Sektion 1b: Benachrichtigungen unter der Uhr
+        rootContainer.addView(createSectionLabel("BENACHRICHTIGUNGEN (AOD)"))
+        val notifCard = createCard()
+
+        val (notifAccessRow, notifAccessSub) = createActionRow(
+            "Benachrichtigungszugriff",
+            ""
+        ) {
+            try {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            } catch (_: Exception) {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            }
+        }
+        notifAccessSubtitle = notifAccessSub
+        notifCard.addView(notifAccessRow)
+        notifCard.addView(createInnerDivider())
+
+        notifCard.addView(
+            createToggleRow(
+                "Übersicht unter der Uhr anzeigen",
+                "Zeigt gefilterte Benachrichtigungen dezent unter Datum & Akku (Tippen öffnet Details).",
+                prefs.notifEnabled
+            ) { prefs.notifEnabled = it }
+        )
+        notifCard.addView(createInnerDivider())
+
+        notifCard.addView(
+            createToggleRow(
+                "1-Zeilen-Textvorschau statt Chips",
+                "Aus = kompakte Chips (WhatsApp 2), An = kurze Nachrichtenvorschau direkt unter der Uhr.",
+                prefs.notifShowPreview
+            ) { prefs.notifShowPreview = it }
+        )
+        notifCard.addView(createInnerDivider())
+
+        notifCard.addView(
+            createToggleRow(
+                "Messenger & Anrufe",
+                "WhatsApp, Signal, Telegram, SMS, Discord und verpasste Anrufe.",
+                prefs.notifCatMessenger
+            ) { prefs.notifCatMessenger = it }
+        )
+        notifCard.addView(createInnerDivider())
+
+        notifCard.addView(
+            createToggleRow(
+                "Social Media",
+                "Instagram, TikTok, Reddit, Snapchat, Facebook, X und YouTube.",
+                prefs.notifCatSocial
+            ) { prefs.notifCatSocial = it }
+        )
+        notifCard.addView(createInnerDivider())
+
+        notifCard.addView(
+            createToggleRow(
+                "E-Mail & Termine",
+                "Gmail, Outlook, Mail-Apps und Kalender-Erinnerungen.",
+                prefs.notifCatMail
+            ) { prefs.notifCatMail = it }
+        )
+        notifCard.addView(createInnerDivider())
+
+        notifCard.addView(
+            createToggleRow(
+                "Sonstige Apps",
+                "Banking, Pakete, News und alle weiteren Apps.",
+                prefs.notifCatOther
+            ) { prefs.notifCatOther = it }
+        )
+        notifCard.addView(createInnerDivider())
+
+        notifCard.addView(
+            createToggleRow(
+                "Im Fokus-Modus nur Messenger & Termine",
+                "Blendet Social Media und sonstige Benachrichtigungen im Fokus-Modus automatisch aus.",
+                prefs.notifFocusFilter
+            ) { prefs.notifFocusFilter = it }
+        )
+        notifCard.addView(createInnerDivider())
+
+        val (notifAppsRow, _) = createActionRow(
+            "Einzelne Apps erlauben / stummschalten",
+            "Überschreibt die Kategorie-Filter gezielt pro App."
+        ) { showAppNotifRulesSheet() }
+        notifCard.addView(notifAppsRow)
+        rootContainer.addView(notifCard)
 
         // Sektion 2: Always-On Display & Lichtstärke
         rootContainer.addView(createSectionLabel("ALWAYS-ON & LICHTSTÄRKE"))
@@ -759,6 +855,13 @@ class SettingsActivity : AppCompatActivity() {
         swipeRightSubtitle.text = resolveActionName(prefs.swipeRightAction)
         clockDoubleTapSubtitle.text = resolveActionName(prefs.clockDoubleTapAction)
 
+        val notifOn = OledNotificationService.isAccessEnabled(this)
+        notifAccessSubtitle.text = if (notifOn) {
+            "Aktiv – Benachrichtigungen werden lokal gelesen."
+        } else {
+            "Nicht aktiviert – antippen zum Freigeben (bei Sideload erst in App-Info zulassen)."
+        }
+
         hiddenAppsTitle.text = "Dauerhaft ausgeblendete Apps (${prefs.getHiddenApps().size})"
         pausedAppsTitle.text = "Apps mit Achtsamkeits-Bremse (${prefs.getPausedApps().size})"
         focusBlockedTitle.text = "Im Fokus-Modus blockierte Apps (${prefs.getFocusBlockedApps().size})"
@@ -1113,6 +1216,76 @@ class SettingsActivity : AppCompatActivity() {
         scroll.addView(list)
         content.addView(scroll)
         dialogRef = UiKit.showBottomSheet(this, content, scrollView, prefs.blurEnabled)
+    }
+
+    private fun showAppNotifRulesSheet() {
+        val apps = repository.loadAllApps(includeHidden = true)
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(TextView(this).apply {
+            text = "Benachrichtigungen pro App"
+            setTextColor(UiKit.TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            typeface = UiKit.typefaceFor(this@SettingsActivity, 0, bold = true)
+            setPadding(0, 0, 0, dp(4))
+        })
+        content.addView(TextView(this).apply {
+            text = "Antippen wechselt: Standard → Immer zeigen → Stumm"
+            setTextColor(UiKit.TEXT_SECONDARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(0, 0, 0, dp(12))
+        })
+
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(380))
+        }
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        for (app in apps) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = UiKit.rippleSelectable(this@SettingsActivity, 10f)
+                setPadding(dp(10), dp(11), dp(10), dp(11))
+            }
+            val nameTv = TextView(this).apply {
+                text = app.label
+                setTextColor(UiKit.TEXT_PRIMARY)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val badgeTv = TextView(this).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                typeface = UiKit.monoTypeface(this@SettingsActivity, bold = true)
+            }
+            fun updateBadge(rule: Int) {
+                when (rule) {
+                    1 -> {
+                        badgeTv.text = "IMMER"
+                        badgeTv.setTextColor(prefs.accentColor)
+                    }
+                    2 -> {
+                        badgeTv.text = "STUMM"
+                        badgeTv.setTextColor(UiKit.DANGER)
+                    }
+                    else -> {
+                        badgeTv.text = "AUTO"
+                        badgeTv.setTextColor(UiKit.TEXT_MUTED)
+                    }
+                }
+            }
+            updateBadge(prefs.getAppNotifRule(app.packageName))
+            row.setOnClickListener {
+                val next = prefs.cycleAppNotifRule(app.packageName)
+                updateBadge(next)
+            }
+            row.addView(nameTv)
+            row.addView(badgeTv)
+            list.addView(row)
+        }
+
+        scroll.addView(list)
+        content.addView(scroll)
+        UiKit.showBottomSheet(this, content, scrollView, prefs.blurEnabled)
     }
 
     private fun requestDefaultLauncher() {
