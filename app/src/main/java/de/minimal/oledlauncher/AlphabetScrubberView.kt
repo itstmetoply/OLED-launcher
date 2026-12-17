@@ -23,17 +23,22 @@ class AlphabetScrubberView @JvmOverloads constructor(
     var onScrubStateChanged: ((Boolean) -> Unit)? = null
 
     private val defaultPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#666666")
+        color = Color.parseColor("#555555")
         textAlign = Paint.Align.CENTER
-        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
-        textSize = spToPx(11f)
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+        textSize = spToPx(10.5f)
     }
 
     private val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textAlign = Paint.Align.CENTER
-        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        textSize = spToPx(14f)
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        textSize = spToPx(15f)
+    }
+
+    fun setAccentColor(color: Int) {
+        activePaint.color = color
+        invalidate()
     }
 
     fun setSections(newSections: List<Char>) {
