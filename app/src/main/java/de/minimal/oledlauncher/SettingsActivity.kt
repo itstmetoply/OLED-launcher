@@ -140,7 +140,7 @@ class SettingsActivity : AppCompatActivity() {
             typeface = UiKit.typefaceFor(this@SettingsActivity, 0, bold = false)
         })
         titleCol.addView(TextView(this).apply {
-            text = "OLED LAUNCHER · AOD CURVE V5.2"
+            text = "OLED LAUNCHER · AOD CURVE V5.3"
             setTextColor(UiKit.TEXT_MUTED)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
             typeface = UiKit.monoTypeface(this@SettingsActivity, bold = false)
@@ -550,8 +550,8 @@ class SettingsActivity : AppCompatActivity() {
 
         navCard.addView(
             createToggleRow(
-                "Dynamische Favoriten (Meistgenutzt)",
-                "Zeigt automatisch deine 5 lokal am häufigsten gestarteten Apps ganz oben.",
+                "Top 8 meistgenutzte Apps oben",
+                "Füllt die obersten 8 Zeilen automatisch mit deinen am häufigsten geöffneten Apps.",
                 prefs.useDynamicFavorites
             ) { prefs.useDynamicFavorites = it }
         )

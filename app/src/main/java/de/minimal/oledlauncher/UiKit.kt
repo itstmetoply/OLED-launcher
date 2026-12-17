@@ -195,9 +195,26 @@ object UiKit {
             )
         }
 
-    fun applyOledSystemBars(activity: Activity, hideStatusBar: Boolean = true) {
+    fun applyOledSystemBars(
+        activity: Activity,
+        hideStatusBar: Boolean = true,
+        adjustNothing: Boolean = false
+    ) {
         val window = activity.window
         WindowCompat.setDecorFitsSystemWindows(window, false)
+
+        if (adjustNothing) {
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        }
+
+        window.clearFlags(
+            WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
+                WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION
+        )
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
+        window.decorView.setBackgroundColor(Color.BLACK)
+
         @Suppress("DEPRECATION")
         window.statusBarColor = Color.BLACK
         @Suppress("DEPRECATION")
@@ -225,6 +242,16 @@ object UiKit {
             controller.hide(WindowInsetsCompat.Type.statusBars())
         } else {
             controller.show(WindowInsetsCompat.Type.statusBars())
+        }
+
+        // HyperOS/Android 14+ zeichnet beim Öffnen der Tastatur manchmal statusBarBackground hell – direkt schwarz übermalen
+        window.decorView.post {
+            window.decorView.setBackgroundColor(Color.BLACK)
+            window.decorView.findViewById<View>(android.R.id.statusBarBackground)?.apply {
+                setBackgroundColor(Color.BLACK)
+                alpha = if (hideStatusBar) 0f else 1f
+            }
+            window.decorView.findViewById<View>(android.R.id.navigationBarBackground)?.setBackgroundColor(Color.BLACK)
         }
     }
 

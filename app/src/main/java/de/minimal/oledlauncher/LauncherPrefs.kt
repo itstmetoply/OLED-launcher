@@ -75,9 +75,10 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_SEARCH_HIDDEN, true)
         set(value) = prefs.edit().putBoolean(KEY_SEARCH_HIDDEN, value).apply()
 
+    // Ab v5.3 standardmäßig AN: oberste 8 Zeilen = 8 am häufigsten genutzte Apps
     var useDynamicFavorites: Boolean
-        get() = prefs.getBoolean(KEY_DYNAMIC_FAVS, false)
-        set(value) = prefs.edit().putBoolean(KEY_DYNAMIC_FAVS, value).apply()
+        get() = prefs.getBoolean(KEY_DYNAMIC_FAVS_V8, true)
+        set(value) = prefs.edit().putBoolean(KEY_DYNAMIC_FAVS_V8, value).apply()
 
     // Ab v5.2 etwas kräftiger & leichter zu treffen (Standard 18sp, 8dp)
     var textSizeSp: Float
@@ -284,7 +285,7 @@ class LauncherPrefs(context: Context) {
     fun getLaunchCount(componentKey: String): Int =
         prefs.getInt(KEY_USAGE_PREFIX + componentKey, 0)
 
-    fun getTopUsedApps(limit: Int = 5): List<String> {
+    fun getTopUsedApps(limit: Int = 8): List<String> {
         return prefs.all.entries
             .filter { it.key.startsWith(KEY_USAGE_PREFIX) && (it.value as? Int ?: 0) > 0 }
             .sortedByDescending { it.value as Int }
@@ -373,7 +374,7 @@ class LauncherPrefs(context: Context) {
             if (root.has("hapticFeedback")) editor.putBoolean(KEY_HAPTIC, root.getBoolean("hapticFeedback"))
             if (root.has("autoLaunchSingleResult")) editor.putBoolean(KEY_AUTO_LAUNCH, root.getBoolean("autoLaunchSingleResult"))
             if (root.has("searchHiddenApps")) editor.putBoolean(KEY_SEARCH_HIDDEN, root.getBoolean("searchHiddenApps"))
-            if (root.has("useDynamicFavorites")) editor.putBoolean(KEY_DYNAMIC_FAVS, root.getBoolean("useDynamicFavorites"))
+            if (root.has("useDynamicFavorites")) editor.putBoolean(KEY_DYNAMIC_FAVS_V8, root.getBoolean("useDynamicFavorites"))
             if (root.has("textSizeSp")) editor.putFloat(KEY_TEXT_SIZE_V7, root.getDouble("textSizeSp").toFloat().coerceIn(13f, 28f))
             if (root.has("rowPaddingDp")) editor.putInt(KEY_ROW_PADDING_V7, root.getInt("rowPaddingDp").coerceIn(4, 18))
             if (root.has("fontStyle")) editor.putInt(KEY_FONT_STYLE, root.getInt("fontStyle").coerceIn(0, 2))
@@ -471,7 +472,7 @@ class LauncherPrefs(context: Context) {
         private const val KEY_HAPTIC = "haptic_feedback"
         private const val KEY_AUTO_LAUNCH = "auto_launch_single"
         private const val KEY_SEARCH_HIDDEN = "search_hidden_apps"
-        private const val KEY_DYNAMIC_FAVS = "use_dynamic_favorites"
+        private const val KEY_DYNAMIC_FAVS_V8 = "use_dynamic_favorites_v8"
         private const val KEY_TEXT_SIZE_V7 = "text_size_sp_v7"
         private const val KEY_ROW_PADDING_V7 = "row_padding_dp_v7"
         private const val KEY_FONT_STYLE = "font_style"

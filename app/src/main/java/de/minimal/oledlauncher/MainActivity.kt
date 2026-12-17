@@ -78,6 +78,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var listView: ListView
     private lateinit var scrubberView: AlphabetScrubberView
     private lateinit var touchGlowView: TouchGlowView
+    private lateinit var topStatusScrim: View
 
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -165,7 +166,7 @@ class MainActivity : AppCompatActivity() {
         listWavePullPx = UiKit.dpF(this, 34f)
         drumArcDepthPx = UiKit.dpF(this, 18f)
 
-        UiKit.applyOledSystemBars(this, prefs.hideStatusBar)
+        UiKit.applyOledSystemBars(this, prefs.hideStatusBar, adjustNothing = true)
         setupGestureDetectors()
         setContentView(buildUi())
 
@@ -186,7 +187,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        UiKit.applyOledSystemBars(this, prefs.hideStatusBar)
+        UiKit.applyOledSystemBars(this, prefs.hideStatusBar, adjustNothing = true)
         zenDrawerOpen = false
         capturedAppEntry = null
         capturedAdapterPos = -1
@@ -206,6 +207,13 @@ class MainActivity : AppCompatActivity() {
             .setDuration(150L)
             .setInterpolator(DecelerateInterpolator())
             .start()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && ::prefs.isInitialized) {
+            UiKit.applyOledSystemBars(this, prefs.hideStatusBar, adjustNothing = true)
+        }
     }
 
     override fun onDestroy() {
@@ -528,7 +536,9 @@ class MainActivity : AppCompatActivity() {
             setTextColor(UiKit.TEXT_SECONDARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
             typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
-            letterSpacing = 0.14f
+            letterSpacing = 0.12f
+            isSingleLine = true
+            minWidth = dp(220)
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(0, dp(8), 0, 0)
             setOnClickListener { showAnchorSheet() }
@@ -771,8 +781,14 @@ class MainActivity : AppCompatActivity() {
                 }
                 val targetPos = sectionPositions[ch]
                 if (targetPos != null) {
-                    val desiredTop = (fingerY - dp(28)).toInt().coerceAtLeast(0)
-                    listView.setSelectionFromTop(targetPos, desiredTop)
+                    // Ersten App-Namen der gewählten Gruppe auf gleicher Höhe bzw. leicht ÜBER dem Punkt platzieren
+                    val headerH = dp(30)
+                    val firstAppHalfH = dp(prefs.rowPaddingDp) +
+                        (TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, prefs.textSizeSp, resources.displayMetrics) * 0.55f).toInt()
+                    val desiredAppCenterY = fingerY.toInt() - dp(12)
+                    val desiredHeaderTop = desiredAppCenterY - headerH - firstAppHalfH
+                    val offsetInList = desiredHeaderTop - listView.paddingTop
+                    listView.setSelectionFromTop(targetPos, offsetInList)
                     listView.post { applyListTransforms() }
                     if (prefs.hapticFeedback) {
                         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -833,21 +849,42 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
+        topStatusScrim = View(this).apply {
+            setBackgroundColor(Color.BLACK)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(42),
+                Gravity.TOP
+            )
+        }
+
         root.addView(mainColumn)
         root.addView(touchGlowView)
+        root.addView(topStatusScrim)
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             val topSafe = maxOf(bars.top, cutout.top)
-            topFrame.setPadding(dp(16), topSafe + dp(24), dp(14), dp(12))
 
+            topFrame.setPadding(dp(16), topSafe + dp(24), dp(14), dp(12))
+            (topStatusScrim.layoutParams as FrameLayout.LayoutParams).height = topSafe
+            topStatusScrim.requestLayout()
+
+            val bottomSafe = maxOf(bars.bottom, ime.bottom)
             val sidePadLeft = if (prefs.leftHandedMode) dp(38) else 0
             val sidePadRight = if (prefs.leftHandedMode) 0 else dp(38)
-            listView.setPadding(sidePadLeft, dp(14), sidePadRight, bars.bottom + dp(52))
+            listView.setPadding(sidePadLeft, dp(14), sidePadRight, bottomSafe + dp(52))
             scrubberView.setPadding(0, dp(10), 0, bars.bottom + dp(20))
             (bottomFade.layoutParams as FrameLayout.LayoutParams).height = bars.bottom + dp(56)
             bottomFade.requestLayout()
+
+            // Wenn HyperOS beim Öffnen der Tastatur die Statusleiste/Schutzfläche weiß einblendet, sofort wieder schwarz verstecken
+            if (prefs.hideStatusBar && (insets.isVisible(WindowInsetsCompat.Type.statusBars()) || ime.bottom > 0)) {
+                UiKit.applyOledSystemBars(this, true, adjustNothing = true)
+            }
+
             listView.post { applyListTransforms() }
             insets
         }
@@ -899,6 +936,9 @@ class MainActivity : AppCompatActivity() {
         }
         setClockDepthBlur(targetClockBlur)
 
+        // Zielhöhe leicht über dem Finger-Punkt (-10dp), damit Name und Punkt bündig/leicht erhöht sitzen
+        val focusY = activeFingerY - dp(10).toFloat()
+
         // Ziel-App im Magnetbereich suchen (ganze Reihe zählt, egal wie weit links/rechts)
         val firstPos = listView.firstVisiblePosition
         var bestChildIndex = -1
@@ -912,7 +952,7 @@ class MainActivity : AppCompatActivity() {
                 val row = rows.getOrNull(adapterPos) as? ListRow.App ?: continue
                 val child = listView.getChildAt(i) ?: continue
                 val cy = child.top + child.height * 0.5f
-                val dist = abs(cy - activeFingerY)
+                val dist = abs(cy - focusY)
                 if (dist < bestDist) {
                     bestDist = dist
                     bestChildIndex = i
@@ -977,7 +1017,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             // 2) Interaktive 120Hz-Welle + stufenlose X-Nähe + früher Magnet
-            val dy = childCenterY - activeFingerY
+            val dy = childCenterY - focusY
             val gaussian = exp(-(dy * dy) / (2f * listWaveSigmaPx * listWaveSigmaPx))
             val lift = (gaussian * waveAmt).coerceIn(0f, 1.25f)
 
@@ -1513,13 +1553,24 @@ class MainActivity : AppCompatActivity() {
 
         val favKeys = when {
             focusActive && prefs.getFocusFavorites().isNotEmpty() -> prefs.getFocusFavorites()
-            prefs.useDynamicFavorites && prefs.getTopUsedApps(5).isNotEmpty() -> prefs.getTopUsedApps(5)
+            prefs.useDynamicFavorites -> {
+                val top8 = prefs.getTopUsedApps(8).filter { appByKey.containsKey(it) }.toMutableList()
+                if (top8.size < 8) {
+                    for (manualFav in prefs.getFavorites()) {
+                        if (top8.size >= 8) break
+                        if (appByKey.containsKey(manualFav) && !top8.contains(manualFav)) {
+                            top8.add(manualFav)
+                        }
+                    }
+                }
+                top8
+            }
             else -> prefs.getFavorites()
         }
         val favorites = favKeys.mapNotNull { appByKey[it] }
         val favHeaderTitle = when {
             focusActive -> "FOKUS"
-            prefs.useDynamicFavorites -> "HÄUFIG"
+            prefs.useDynamicFavorites -> "TOP 8"
             else -> "FAVORITEN"
         }
 
@@ -1609,6 +1660,11 @@ class MainActivity : AppCompatActivity() {
         searchInput.requestFocus()
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         imm?.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT)
+        mainHandler.postDelayed({
+            if (!isFinishing && !isDestroyed) {
+                UiKit.applyOledSystemBars(this, prefs.hideStatusBar, adjustNothing = true)
+            }
+        }, 120L)
     }
 
     private fun closeSearch() {
