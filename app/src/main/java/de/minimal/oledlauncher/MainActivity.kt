@@ -172,7 +172,6 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        // Kopfzeile: Uhr + Monospace Datum/Akku links, Vektor-Buttons rechts
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -220,7 +219,6 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(searchButton)
         topBar.addView(settingsButton)
 
-        // Abgerundete Such-Pille
         searchContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -286,7 +284,6 @@ class MainActivity : AppCompatActivity() {
         searchContainer.addView(searchInput)
         searchContainer.addView(clearButton)
 
-        // Hauptbereich: App-Liste + A-Z Leiste
         val contentArea = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -350,7 +347,6 @@ class MainActivity : AppCompatActivity() {
         mainColumn.addView(searchContainer)
         mainColumn.addView(contentArea)
 
-        // Runde Buchstaben-Blase beim Scrubben
         overlayLetterView = TextView(this).apply {
             setTextColor(prefs.accentColor)
             background = UiKit.circleDrawable(this@MainActivity, UiKit.SURFACE_CARD, prefs.accentColor, 1.5f)
@@ -500,8 +496,7 @@ class MainActivity : AppCompatActivity() {
 
         dialogRef = UiKit.showBottomSheet(this, content)
     }
-
-    private fun registerSystemReceivers() {
+        private fun registerSystemReceivers() {
         val timeFilter = IntentFilter().apply {
             addAction(Intent.ACTION_TIME_TICK)
             addAction(Intent.ACTION_TIME_CHANGED)
@@ -510,4 +505,324 @@ class MainActivity : AppCompatActivity() {
         val pkgFilter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REMOVED)
-            addAction(In
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addDataScheme("package")
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(timeReceiver, timeFilter, Context.RECEIVER_NOT_EXPORTED)
+            registerReceiver(packageReceiver, pkgFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(timeReceiver, timeFilter)
+            @Suppress("DEPRECATION")
+            registerReceiver(packageReceiver, pkgFilter)
+        }
+    }
+
+    private fun updateClock() {
+        val now = Date()
+        val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
+        val dateFormat = SimpleDateFormat("EEE, d. MMM", Locale.getDefault())
+        timeTextView.text = timeFormat.format(now)
+
+        val datePart = dateFormat.format(now).uppercase(Locale.getDefault())
+        val batteryPart = if (prefs.showBattery) getBatteryText() else ""
+        metaTextView.text = if (batteryPart.isNotEmpty()) "$datePart  •  $batteryPart" else datePart
+    }
+
+    private fun getBatteryText(): String {
+        val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        if (level < 0 || scale <= 0) return ""
+        val pct = (level * 100) / scale
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+        return if (charging) "⚡$pct%" else "$pct%"
+    }
+
+    private fun reloadApps() {
+        executor.execute {
+            val loaded = repository.loadAllApps(includeHidden = false)
+            mainHandler.post {
+                allApps = loaded
+                rebuildRows(allowAutoLaunch = false)
+            }
+        }
+    }
+
+    private fun rebuildRows(allowAutoLaunch: Boolean) {
+        rows.clear()
+        sectionPositions.clear()
+
+        val query = currentQuery.trim()
+        if (query.isNotEmpty()) {
+            val filtered = allApps.filter {
+                it.label.contains(query, ignoreCase = true) ||
+                    it.originalLabel.contains(query, ignoreCase = true)
+            }
+            for (app in filtered) {
+                rows.add(ListRow.App(app, isFavoriteSection = false))
+            }
+            scrubberView.visibility = View.GONE
+            adapter.notifyDataSetChanged()
+
+            if (allowAutoLaunch && prefs.autoLaunchSingleResult && filtered.size == 1) {
+                launchAndReset(filtered.first())
+            }
+            return
+        }
+
+        scrubberView.visibility = View.VISIBLE
+
+        val appByKey = allApps.associateBy { it.componentKey }
+        val favorites = prefs.getFavorites().mapNotNull { appByKey[it] }
+        val availableSections = mutableListOf<Char>()
+
+        if (favorites.isNotEmpty()) {
+            sectionPositions['★'] = rows.size
+            availableSections.add('★')
+            rows.add(ListRow.Header("FAVORITEN", '★', isFavoriteHeader = true))
+            for (fav in favorites) {
+                rows.add(ListRow.App(fav, isFavoriteSection = true))
+            }
+            rows.add(ListRow.Divider)
+        }
+
+        var lastSection: Char? = null
+        for (app in allApps) {
+            val sec = app.indexChar
+            if (sec != lastSection) {
+                sectionPositions[sec] = rows.size
+                availableSections.add(sec)
+                rows.add(ListRow.Header(sec.toString(), sec, isFavoriteHeader = false))
+                lastSection = sec
+            }
+            rows.add(ListRow.App(app, isFavoriteSection = false))
+        }
+
+        scrubberView.setSections(availableSections)
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun launchAndReset(entry: AppEntry) {
+        if (searchContainer.visibility == View.VISIBLE) closeSearch()
+        if (!repository.launchApp(entry)) {
+            Toast.makeText(this, "App konnte nicht gestartet werden", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openSearch() {
+        searchContainer.visibility = View.VISIBLE
+        searchInput.requestFocus()
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    private fun closeSearch() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(searchInput.windowToken, 0)
+        searchInput.setText("")
+        currentQuery = ""
+        searchContainer.visibility = View.GONE
+        rebuildRows(allowAutoLaunch = false)
+    }
+
+    private fun openClockApp() {
+        try { startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS)) } catch (_: Exception) {}
+    }
+
+    private fun openSettings() {
+        startActivity(Intent(this, SettingsActivity::class.java))
+    }
+
+    private fun showAppOptionsSheet(entry: AppEntry) {
+        var dialogRef: android.app.Dialog? = null
+        val isFav = prefs.isFavorite(entry.componentKey)
+
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        content.addView(TextView(this).apply {
+            text = entry.label
+            setTextColor(UiKit.TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            typeface = UiKit.typefaceFor(prefs.fontStyle, bold = true)
+        })
+        content.addView(TextView(this).apply {
+            text = entry.packageName
+            setTextColor(UiKit.TEXT_MUTED)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+            setPadding(0, dp(2), 0, dp(14))
+        })
+        content.addView(View(this).apply {
+            setBackgroundColor(UiKit.DIVIDER)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                bottomMargin = dp(8)
+            }
+        })
+
+        fun addAction(icon: IconType, label: String, tint: Int = UiKit.TEXT_PRIMARY, onClick: () -> Unit) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = UiKit.rippleSelectable(this@MainActivity, 12f)
+                setPadding(dp(8), dp(13), dp(8), dp(13))
+                setOnClickListener {
+                    dialogRef?.dismiss()
+                    onClick()
+                }
+            }
+            row.addView(LineIconView(this, icon, tint, 19))
+            row.addView(TextView(this).apply {
+                text = label
+                setTextColor(tint)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                setPadding(dp(14), 0, 0, 0)
+            })
+            content.addView(row)
+        }
+
+        addAction(
+            if (isFav) IconType.STAR_FILLED else IconType.STAR,
+            if (isFav) "Aus Favoriten entfernen" else "Zu Favoriten hinzufügen",
+            if (isFav) prefs.accentColor else UiKit.TEXT_PRIMARY
+        ) {
+            prefs.toggleFavorite(entry.componentKey)
+            rebuildRows(allowAutoLaunch = false)
+        }
+        addAction(IconType.EDIT, "Umbenennen") { showRenameSheet(entry) }
+        addAction(IconType.HIDE, "Ausblenden") {
+            prefs.hideApp(entry.componentKey)
+            reloadApps()
+        }
+        addAction(IconType.INFO, "App-Info") {
+            try {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${entry.packageName}")))
+            } catch (_: Exception) {}
+        }
+        addAction(IconType.TRASH, "Deinstallieren", UiKit.DANGER) {
+            try {
+                startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:${entry.packageName}")))
+            } catch (_: Exception) {}
+        }
+
+        dialogRef = UiKit.showBottomSheet(this, content)
+    }
+
+    private fun showRenameSheet(entry: AppEntry) {
+        var dialogRef: android.app.Dialog? = null
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        content.addView(TextView(this).apply {
+            text = "App umbenennen"
+            setTextColor(UiKit.TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+            typeface = UiKit.typefaceFor(prefs.fontStyle, bold = true)
+        })
+        content.addView(TextView(this).apply {
+            text = "Leer lassen für den Originalnamen (${entry.originalLabel})"
+            setTextColor(UiKit.TEXT_SECONDARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(0, dp(4), 0, dp(14))
+        })
+
+        val input = EditText(this).apply {
+            setText(entry.label)
+            hint = entry.originalLabel
+            setTextColor(UiKit.TEXT_PRIMARY)
+            setHintTextColor(UiKit.TEXT_MUTED)
+            background = UiKit.cardDrawable(this@MainActivity, 14f, UiKit.SURFACE_ELEVATED, UiKit.BORDER_SUBTLE)
+            setPadding(dp(16), dp(13), dp(16), dp(13))
+            isSingleLine = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(16) }
+        }
+        content.addView(input)
+
+        val saveBtn = TextView(this).apply {
+            text = "Speichern"
+            setTextColor(Color.BLACK)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = UiKit.pillDrawable(this@MainActivity, prefs.accentColor)
+            setPadding(dp(16), dp(13), dp(16), dp(13))
+            setOnClickListener {
+                prefs.setCustomLabel(entry.componentKey, input.text?.toString())
+                dialogRef?.dismiss()
+                reloadApps()
+            }
+        }
+        content.addView(saveBtn)
+        dialogRef = UiKit.showBottomSheet(this, content)
+    }
+
+    private fun dp(value: Int): Int = UiKit.dp(this, value)
+
+    private sealed class ListRow {
+        data class Header(val title: String, val sectionChar: Char, val isFavoriteHeader: Boolean) : ListRow()
+        object Divider : ListRow()
+        data class App(val entry: AppEntry, val isFavoriteSection: Boolean) : ListRow()
+    }
+
+    private inner class AppListAdapter : BaseAdapter() {
+        override fun getCount(): Int = rows.size
+        override fun getItem(position: Int): Any = rows[position]
+        override fun getItemId(position: Int): Long = position.toLong()
+        override fun getViewTypeCount(): Int = 3
+        override fun getItemViewType(position: Int): Int = when (rows[position]) {
+            is ListRow.Header -> 0
+            is ListRow.Divider -> 1
+            is ListRow.App -> 2
+        }
+
+        override fun isEnabled(position: Int): Boolean = rows[position] is ListRow.App
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            return when (val row = rows[position]) {
+                is ListRow.Header -> {
+                    val tv = (convertView as? TextView) ?: TextView(this@MainActivity).apply {
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                        letterSpacing = 0.14f
+                        setPadding(dp(22), dp(14), dp(12), dp(6))
+                    }
+                    tv.text = row.title
+                    tv.setTextColor(if (row.isFavoriteHeader) prefs.accentColor else UiKit.TEXT_MUTED)
+                    tv.gravity = if (prefs.centerAlign) Gravity.CENTER_HORIZONTAL else Gravity.START
+                    tv
+                }
+                is ListRow.Divider -> {
+                    convertView ?: FrameLayout(this@MainActivity).apply {
+                        setPadding(dp(22), dp(10), dp(12), dp(6))
+                        addView(View(this@MainActivity).apply {
+                            setBackgroundColor(UiKit.DIVIDER)
+                            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+                        })
+                    }
+                }
+                is ListRow.App -> {
+                    val tv = (convertView as? TextView) ?: TextView(this@MainActivity).apply {
+                        background = UiKit.rippleSelectable(this@MainActivity, 10f)
+                    }
+                    val padV = dp(prefs.rowPaddingDp)
+                    tv.setPadding(dp(22), padV, dp(12), padV)
+                    tv.text = row.entry.label
+                    tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.textSizeSp)
+                    tv.typeface = UiKit.typefaceFor(prefs.fontStyle, bold = row.isFavoriteSection)
+                    tv.setTextColor(
+                        if (row.isFavoriteSection) UiKit.TEXT_PRIMARY else Color.parseColor("#DCDCDC")
+                    )
+                    tv.gravity = if (prefs.centerAlign) Gravity.CENTER_HORIZONTAL else Gravity.START
+                    tv
+                }
+            }
+        }
+    }
+}
