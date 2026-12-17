@@ -1,5 +1,6 @@
 package de.minimal.oledlauncher
 
+import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.content.res.ColorStateList
@@ -13,13 +14,19 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.Build
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -45,10 +52,82 @@ object UiKit {
     )
 
     val FONT_OPTIONS: List<Pair<Int, String>> = listOf(
-        0 to "Clean",
-        1 to "Tech Mono",
+        0 to "Space",
+        1 to "Mono",
         2 to "Editorial"
     )
+
+    val CLOCK_OPTIONS: List<Pair<Int, String>> = listOf(
+        0 to "Clean",
+        1 to "Dot-Matrix",
+        2 to "Kompakt"
+    )
+
+    private val fontCache = mutableMapOf<String, Typeface>()
+
+    private fun loadAssetFont(context: Context, assetPath: String, fallback: Typeface): Typeface {
+        return fontCache.getOrPut(assetPath) {
+            try {
+                Typeface.createFromAsset(context.assets, assetPath)
+            } catch (_: Exception) {
+                fallback
+            }
+        }
+    }
+
+    fun monoTypeface(context: Context, bold: Boolean = false): Typeface {
+        val asset = if (bold) "fonts/jetbrains_mono_bold.ttf" else "fonts/jetbrains_mono_regular.ttf"
+        val fallback = Typeface.create(Typeface.MONOSPACE, if (bold) Typeface.BOLD else Typeface.NORMAL)
+        return loadAssetFont(context, asset, fallback)
+    }
+
+    fun typefaceFor(context: Context, fontStyle: Int, bold: Boolean = false): Typeface =
+        when (fontStyle) {
+            1 -> monoTypeface(context, bold)
+            2 -> loadAssetFont(
+                context,
+                "fonts/editorial_serif.ttf",
+                Typeface.create(Typeface.SERIF, if (bold) Typeface.BOLD else Typeface.NORMAL)
+            )
+            else -> loadAssetFont(
+                context,
+                if (bold) "fonts/space_grotesk_medium.ttf" else "fonts/space_grotesk_light.ttf",
+                Typeface.create(
+                    if (bold) "sans-serif-medium" else "sans-serif-light",
+                    if (bold) Typeface.BOLD else Typeface.NORMAL
+                )
+            )
+        }
+
+    /**
+     * Erzwingt pechschwarze Status- & 3-Tasten-Navigationsleiste inklusive Edge-to-Edge
+     * (behebt den weißen Balken auf HyperOS / MIUI / Android 14+).
+     */
+    fun applyOledSystemBars(activity: Activity, hideStatusBar: Boolean = false) {
+        val window = activity.window
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.BLACK
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.BLACK
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
+
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = false
+        controller.isAppearanceLightNavigationBars = false
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+
+        if (hideStatusBar) {
+            controller.hide(WindowInsetsCompat.Type.statusBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.statusBars())
+        }
+    }
 
     fun dp(context: Context, value: Int): Int =
         TypedValue.applyDimension(
@@ -63,16 +142,6 @@ object UiKit {
             value,
             context.resources.displayMetrics
         )
-
-    fun typefaceFor(fontStyle: Int, bold: Boolean = false): Typeface =
-        when (fontStyle) {
-            1 -> Typeface.create(Typeface.MONOSPACE, if (bold) Typeface.BOLD else Typeface.NORMAL)
-            2 -> Typeface.create(Typeface.SERIF, if (bold) Typeface.BOLD else Typeface.NORMAL)
-            else -> Typeface.create(
-                if (bold) "sans-serif-medium" else "sans-serif-light",
-                if (bold) Typeface.BOLD else Typeface.NORMAL
-            )
-        }
 
     fun cardDrawable(
         context: Context,
@@ -109,7 +178,12 @@ object UiKit {
         }
     }
 
-    fun topSheetDrawable(context: Context, radiusDp: Float = 24f): GradientDrawable {
+    fun fadeEdgeDrawable(topToBottom: Boolean): GradientDrawable = GradientDrawable(
+        if (topToBottom) GradientDrawable.Orientation.TOP_BOTTOM else GradientDrawable.Orientation.BOTTOM_TOP,
+        intArrayOf(Color.BLACK, Color.parseColor("#B8000000"), Color.TRANSPARENT)
+    )
+
+    fun topSheetDrawable(context: Context, radiusDp: Float = 26f): GradientDrawable {
         val r = dpF(context, radiusDp)
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -125,7 +199,13 @@ object UiKit {
         fill: Int = Color.TRANSPARENT,
         stroke: Int = Color.TRANSPARENT
     ): Drawable {
-        val content = cardDrawable(context, radiusDp, fill, stroke, if (stroke == Color.TRANSPARENT) 0f else 1f)
+        val content = cardDrawable(
+            context,
+            radiusDp,
+            fill,
+            stroke,
+            if (stroke == Color.TRANSPARENT) 0f else 1f
+        )
         val mask = cardDrawable(context, radiusDp, Color.WHITE, Color.TRANSPARENT, 0f)
         return RippleDrawable(
             ColorStateList.valueOf(Color.parseColor("#26FFFFFF")),
@@ -134,25 +214,64 @@ object UiKit {
         )
     }
 
-    fun showBottomSheet(context: Context, content: View): Dialog {
+    fun showBottomSheet(
+        context: Context,
+        content: View,
+        blurTarget: View? = null,
+        blurEnabled: Boolean = true
+    ): Dialog {
         val dialog = Dialog(context)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
 
         val wrapper = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = topSheetDrawable(context, 24f)
-            setPadding(dp(context, 20), dp(context, 12), dp(context, 20), dp(context, 26))
+            background = topSheetDrawable(context, 26f)
+            setPadding(dp(context, 20), dp(context, 10), dp(context, 20), dp(context, 28))
         }
 
+        // Zieh-Griff zum Wegwischen nach unten
+        val handleZone = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, dp(context, 4), 0, dp(context, 16))
+        }
         val handle = View(context).apply {
-            background = pillDrawable(context, Color.parseColor("#333333"))
-            layoutParams = LinearLayout.LayoutParams(dp(context, 40), dp(context, 4)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                bottomMargin = dp(context, 16)
+            background = pillDrawable(context, Color.parseColor("#383838"))
+            layoutParams = LinearLayout.LayoutParams(dp(context, 42), dp(context, 4))
+        }
+        handleZone.addView(handle)
+
+        var startRawY = 0f
+        val dismissThreshold = dpF(context, 78f)
+        handleZone.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startRawY = ev.rawY
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = (ev.rawY - startRawY).coerceAtLeast(0f)
+                    wrapper.translationY = dy
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val dy = (ev.rawY - startRawY).coerceAtLeast(0f)
+                    if (dy > dismissThreshold) {
+                        dialog.dismiss()
+                    } else {
+                        wrapper.animate()
+                            .translationY(0f)
+                            .setDuration(180L)
+                            .setInterpolator(DecelerateInterpolator(2f))
+                            .start()
+                    }
+                    true
+                }
+                else -> false
             }
         }
 
-        wrapper.addView(handle)
+        wrapper.addView(handleZone)
         wrapper.addView(content)
         dialog.setContentView(wrapper)
 
@@ -161,9 +280,31 @@ object UiKit {
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             setGravity(Gravity.BOTTOM)
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            setDimAmount(0.72f)
+            setDimAmount(0.62f)
+            @Suppress("DEPRECATION")
+            navigationBarColor = SURFACE_CARD
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                isNavigationBarContrastEnforced = false
+            }
+            WindowCompat.getInsetsController(this, decorView).isAppearanceLightNavigationBars = false
         }
+
+        MotionKit.animateBlur(blurTarget, blurIn = true, enabled = blurEnabled)
+        dialog.setOnDismissListener {
+            MotionKit.animateBlur(blurTarget, blurIn = false, enabled = blurEnabled)
+        }
+
+        wrapper.translationY = dpF(context, 160f)
+        wrapper.alpha = 0f
         dialog.show()
+        wrapper.post {
+            wrapper.animate()
+                .translationY(0f)
+                .alpha(1f)
+                .setDuration(240L)
+                .setInterpolator(DecelerateInterpolator(2.3f))
+                .start()
+        }
         return dialog
     }
 }
@@ -314,7 +455,8 @@ class OledSwitchView(context: Context) : View(context) {
     var isChecked: Boolean = false
         set(value) {
             field = value
-            invalidate()
+            thumbSpring.target = if (value) 1f else 0f
+            startAnim()
         }
 
     var accentColor: Int = Color.WHITE
@@ -325,6 +467,10 @@ class OledSwitchView(context: Context) : View(context) {
 
     var onCheckedChange: ((Boolean) -> Unit)? = null
 
+    private val thumbSpring = SpringValue(0f, stiffness = 560f, dampingRatio = 0.78f)
+    private var animating = false
+    private var lastNanos = 0L
+
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -334,6 +480,21 @@ class OledSwitchView(context: Context) : View(context) {
     private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val trackRect = RectF()
 
+    private val frameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            val dt = if (lastNanos == 0L) 0.008f else (frameTimeNanos - lastNanos) / 1_000_000_000f
+            lastNanos = frameTimeNanos
+            val active = thumbSpring.step(dt)
+            invalidate()
+            if (active) {
+                Choreographer.getInstance().postFrameCallback(this)
+            } else {
+                animating = false
+                lastNanos = 0L
+            }
+        }
+    }
+
     init {
         isClickable = true
         isFocusable = true
@@ -341,6 +502,26 @@ class OledSwitchView(context: Context) : View(context) {
             isChecked = !isChecked
             onCheckedChange?.invoke(isChecked)
         }
+    }
+
+    fun setCheckedImmediate(checked: Boolean) {
+        isChecked = checked
+        thumbSpring.snapTo(if (checked) 1f else 0f)
+        invalidate()
+    }
+
+    private fun startAnim() {
+        if (!animating) {
+            animating = true
+            lastNanos = 0L
+            Choreographer.getInstance().postFrameCallback(frameCallback)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        animating = false
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -353,16 +534,20 @@ class OledSwitchView(context: Context) : View(context) {
         val inset = UiKit.dpF(context, 1f)
         trackRect.set(inset, inset, w - inset, h - inset)
         val radius = h / 2f
+        val p = thumbSpring.value.coerceIn(0f, 1f)
 
-        trackPaint.color = if (isChecked) accentColor else Color.parseColor("#1A1A1A")
+        trackPaint.color = MotionKit.lerpColor(Color.parseColor("#1A1A1A"), accentColor, p)
         canvas.drawRoundRect(trackRect, radius, radius, trackPaint)
-        if (!isChecked) {
+        if (p < 0.9f) {
+            borderPaint.alpha = ((1f - p) * 255f).toInt().coerceIn(0, 255)
             canvas.drawRoundRect(trackRect, radius, radius, borderPaint)
         }
 
         val thumbRadius = h * 0.34f
-        val thumbCx = if (isChecked) w - h / 2f else h / 2f
-        thumbPaint.color = if (isChecked) Color.BLACK else Color.parseColor("#7A7A7A")
+        val startCx = h / 2f
+        val endCx = w - h / 2f
+        val thumbCx = startCx + (endCx - startCx) * thumbSpring.value
+        thumbPaint.color = MotionKit.lerpColor(Color.parseColor("#7A7A7A"), Color.BLACK, p)
         canvas.drawCircle(thumbCx, h / 2f, thumbRadius, thumbPaint)
     }
 }

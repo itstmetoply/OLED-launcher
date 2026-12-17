@@ -13,13 +13,30 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_SHOW_CLOCK, true)
         set(value) = prefs.edit().putBoolean(KEY_SHOW_CLOCK, value).apply()
 
+    // 0 = Clean Typo, 1 = Dot-Matrix, 2 = Kompakt
+    var clockStyle: Int
+        get() = prefs.getInt(KEY_CLOCK_STYLE, 1)
+        set(value) = prefs.edit().putInt(KEY_CLOCK_STYLE, value.coerceIn(0, 2)).apply()
+
     var showBattery: Boolean
         get() = prefs.getBoolean(KEY_SHOW_BATTERY, true)
         set(value) = prefs.edit().putBoolean(KEY_SHOW_BATTERY, value).apply()
 
+    var hideStatusBar: Boolean
+        get() = prefs.getBoolean(KEY_HIDE_STATUS_BAR, false)
+        set(value) = prefs.edit().putBoolean(KEY_HIDE_STATUS_BAR, value).apply()
+
     var centerAlign: Boolean
         get() = prefs.getBoolean(KEY_CENTER_ALIGN, false)
         set(value) = prefs.edit().putBoolean(KEY_CENTER_ALIGN, value).apply()
+
+    var touchGlowEnabled: Boolean
+        get() = prefs.getBoolean(KEY_TOUCH_GLOW, true)
+        set(value) = prefs.edit().putBoolean(KEY_TOUCH_GLOW, value).apply()
+
+    var blurEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BLUR_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_BLUR_ENABLED, value).apply()
 
     var hapticFeedback: Boolean
         get() = prefs.getBoolean(KEY_HAPTIC, true)
@@ -37,6 +54,7 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getInt(KEY_ROW_PADDING, 10)
         set(value) = prefs.edit().putInt(KEY_ROW_PADDING, value.coerceIn(5, 18)).apply()
 
+    // 0 = Space Grotesk (Clean), 1 = JetBrains Mono (Tech), 2 = Editorial Serif
     var fontStyle: Int
         get() = prefs.getInt(KEY_FONT_STYLE, 0)
         set(value) = prefs.edit().putInt(KEY_FONT_STYLE, value.coerceIn(0, 2)).apply()
@@ -112,8 +130,12 @@ class LauncherPrefs(context: Context) {
 
     companion object {
         private const val KEY_SHOW_CLOCK = "show_clock"
+        private const val KEY_CLOCK_STYLE = "clock_style"
         private const val KEY_SHOW_BATTERY = "show_battery"
+        private const val KEY_HIDE_STATUS_BAR = "hide_status_bar"
         private const val KEY_CENTER_ALIGN = "center_align"
+        private const val KEY_TOUCH_GLOW = "touch_glow_enabled"
+        private const val KEY_BLUR_ENABLED = "blur_enabled"
         private const val KEY_HAPTIC = "haptic_feedback"
         private const val KEY_AUTO_LAUNCH = "auto_launch_single"
         private const val KEY_TEXT_SIZE = "text_size_sp"

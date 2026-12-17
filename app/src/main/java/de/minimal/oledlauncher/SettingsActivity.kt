@@ -4,7 +4,6 @@ import android.app.role.RoleManager
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
-import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -20,13 +19,19 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 
 class SettingsActivity : AppCompatActivity() {
 
     private lateinit var prefs: LauncherPrefs
     private lateinit var repository: AppRepository
 
+    private lateinit var scrollView: ScrollView
+    private lateinit var rootContainer: LinearLayout
     private lateinit var previewTitle: TextView
+    private lateinit var previewDotClock: DotClockView
+    private lateinit var previewTextClock: TextView
     private lateinit var previewApp1: TextView
     private lateinit var previewApp2: TextView
     private lateinit var hiddenAppsTitle: TextView
@@ -37,6 +42,7 @@ class SettingsActivity : AppCompatActivity() {
     private val accentSliders = mutableListOf<SeekBar>()
     private val swatchViews = mutableListOf<Pair<Int, View>>()
     private val fontChipViews = mutableListOf<Pair<Int, TextView>>()
+    private val clockChipViews = mutableListOf<Pair<Int, TextView>>()
 
     private val roleLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
@@ -46,21 +52,22 @@ class SettingsActivity : AppCompatActivity() {
         prefs = LauncherPrefs(this)
         repository = AppRepository(this, prefs)
 
+        UiKit.applyOledSystemBars(this, prefs.hideStatusBar)
         setContentView(buildUi())
         refreshDynamicUi()
     }
 
     private fun buildUi(): View {
-        val scroll = ScrollView(this).apply {
+        scrollView = ScrollView(this).apply {
             setBackgroundColor(UiKit.BG_OLED)
-            fitsSystemWindows = true
+            clipToPadding = false
             isVerticalScrollBarEnabled = false
         }
 
-        val root = LinearLayout(this).apply {
+        rootContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(UiKit.BG_OLED)
-            setPadding(dp(18), dp(14), dp(18), dp(36))
+            setPadding(dp(18), dp(14), dp(18), dp(42))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -93,30 +100,40 @@ class SettingsActivity : AppCompatActivity() {
             text = "Einstellungen"
             setTextColor(UiKit.TEXT_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
-            typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+            typeface = UiKit.typefaceFor(this@SettingsActivity, 0, bold = false)
         })
         titleCol.addView(TextView(this).apply {
-            text = "OLED LAUNCHER • TACTILE"
+            text = "OLED LAUNCHER · KINETIC V3"
             setTextColor(UiKit.TEXT_MUTED)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+            typeface = UiKit.monoTypeface(this@SettingsActivity, bold = false)
             letterSpacing = 0.12f
         })
 
         header.addView(backBtn)
         header.addView(titleCol)
-        root.addView(header)
+        rootContainer.addView(header)
 
-        // Live-Vorschau-Karte
+        // Live-Vorschau-Karte (Uhr + App-Zeilen)
         val previewCard = createCard().apply {
             setPadding(dp(18), dp(14), dp(18), dp(14))
         }
         previewTitle = TextView(this).apply {
             text = "LIVE-VORSCHAU"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = UiKit.monoTypeface(this@SettingsActivity, bold = true)
             letterSpacing = 0.14f
-            setPadding(0, 0, 0, dp(6))
+            setPadding(0, 0, 0, dp(10))
+        }
+        previewDotClock = DotClockView(this).apply {
+            setCompactScale(0.72f)
+            setTime("21:48")
+            setPadding(0, 0, 0, dp(10))
+        }
+        previewTextClock = TextView(this).apply {
+            text = "21:48"
+            setTextColor(UiKit.TEXT_PRIMARY)
+            setPadding(0, 0, 0, dp(8))
         }
         previewApp1 = TextView(this).apply {
             text = "Kamera"
@@ -127,27 +144,77 @@ class SettingsActivity : AppCompatActivity() {
             setTextColor(Color.parseColor("#DCDCDC"))
         }
         previewCard.addView(previewTitle)
+        previewCard.addView(previewDotClock)
+        previewCard.addView(previewTextClock)
         previewCard.addView(previewApp1)
         previewCard.addView(previewApp2)
-        root.addView(previewCard)
+        rootContainer.addView(previewCard)
 
         // Sektion 1: Startbildschirm
-        root.addView(createSectionLabel("STARTBILDSCHIRM"))
+        rootContainer.addView(createSectionLabel("STARTBILDSCHIRM"))
         val homeCard = createCard()
         homeCard.addView(
             createToggleRow(
                 "Uhr & Datum anzeigen",
-                "Große Uhrzeit und Datum oben auf dem Startbildschirm einblenden.",
+                "Uhrzeit und sauberes Datum oben im Header einblenden.",
                 prefs.showClock
-            ) { prefs.showClock = it }
+            ) {
+                prefs.showClock = it
+                refreshDynamicUi()
+            }
         )
         homeCard.addView(createInnerDivider())
+
+        // Uhr-Stil Chips
+        val clockBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+        clockBox.addView(createRowTitle("Uhr-Stil"))
+        clockBox.addView(createRowSubtitle("Wechsle zwischen Typografie, 5×7-Dot-Matrix oder Kompakt."))
+        val clockChipRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(12), 0, dp(2))
+        }
+        for ((id, label) in UiKit.CLOCK_OPTIONS) {
+            val chip = TextView(this).apply {
+                text = label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = UiKit.monoTypeface(this@SettingsActivity, bold = false)
+                setPadding(dp(13), dp(8), dp(13), dp(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(8) }
+                setOnClickListener {
+                    prefs.clockStyle = id
+                    refreshDynamicUi()
+                }
+            }
+            clockChipViews.add(id to chip)
+            clockChipRow.addView(chip)
+        }
+        clockBox.addView(clockChipRow)
+        homeCard.addView(clockBox)
+        homeCard.addView(createInnerDivider())
+
         homeCard.addView(
             createToggleRow(
                 "Akkustand im Header",
                 "Zeigt den aktuellen Ladestand dezent neben dem Datum an.",
                 prefs.showBattery
             ) { prefs.showBattery = it }
+        )
+        homeCard.addView(createInnerDivider())
+        homeCard.addView(
+            createToggleRow(
+                "Statusleiste ausblenden",
+                "Verhindert die doppelte Uhr ganz oben (per Wisch kurz einblendbar).",
+                prefs.hideStatusBar
+            ) {
+                prefs.hideStatusBar = it
+                UiKit.applyOledSystemBars(this, it)
+            }
         )
         homeCard.addView(createInnerDivider())
         homeCard.addView(
@@ -160,10 +227,10 @@ class SettingsActivity : AppCompatActivity() {
                 refreshDynamicUi()
             }
         )
-        root.addView(homeCard)
+        rootContainer.addView(homeCard)
 
-        // Sektion 2: Design & Typografie
-        root.addView(createSectionLabel("DESIGN & TYPOGRAFIE"))
+        // Sektion 2: Design, Physik & Typografie
+        rootContainer.addView(createSectionLabel("DESIGN, PHYSIK & TYPOGRAFIE"))
         val styleCard = createCard()
 
         // Akzentfarbe
@@ -172,7 +239,7 @@ class SettingsActivity : AppCompatActivity() {
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
         accentBox.addView(createRowTitle("Akzentfarbe"))
-        accentBox.addView(createRowSubtitle("Farbe für aktive Schalter, Favoriten und die A–Z-Leiste."))
+        accentBox.addView(createRowSubtitle("Farbe für aktive Schalter, Favoriten, Dot-Doppelpunkt & A–Z-Welle."))
         val swatchRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(12), 0, dp(2))
@@ -203,7 +270,7 @@ class SettingsActivity : AppCompatActivity() {
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
         fontBox.addView(createRowTitle("Schriftstil"))
-        fontBox.addView(createRowSubtitle("Wähle den visuellen Charakter deiner App-Liste."))
+        fontBox.addView(createRowSubtitle("Space Grotesk (Clean), JetBrains Mono oder Editorial Serif."))
         val chipRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(12), 0, dp(2))
@@ -212,7 +279,7 @@ class SettingsActivity : AppCompatActivity() {
             val chip = TextView(this).apply {
                 text = label
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                typeface = UiKit.typefaceFor(id)
+                typeface = UiKit.typefaceFor(this@SettingsActivity, id)
                 setPadding(dp(14), dp(8), dp(14), dp(8))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -260,15 +327,33 @@ class SettingsActivity : AppCompatActivity() {
                 refreshDynamicUi()
             }
         )
-        root.addView(styleCard)
+        styleCard.addView(createInnerDivider())
+
+        styleCard.addView(
+            createToggleRow(
+                "Taktiles Touch-Licht (GPU)",
+                "Subtiler Lichtkegel auf dem OLED-Schwarz, der deinem Finger folgt.",
+                prefs.touchGlowEnabled
+            ) { prefs.touchGlowEnabled = it }
+        )
+        styleCard.addView(createInnerDivider())
+
+        styleCard.addView(
+            createToggleRow(
+                "Live-Hintergrund-Blur",
+                "Zeichnet die App-Liste weich, sobald ein Menü von unten aufgeht.",
+                prefs.blurEnabled
+            ) { prefs.blurEnabled = it }
+        )
+        rootContainer.addView(styleCard)
 
         // Sektion 3: Navigation & Gesten
-        root.addView(createSectionLabel("NAVIGATION & GESTEN"))
+        rootContainer.addView(createSectionLabel("NAVIGATION & GESTEN"))
         val navCard = createCard()
         navCard.addView(
             createToggleRow(
                 "Haptisches Feedback (A–Z)",
-                "Feiner Vibrations-Klick beim Gleiten über die Buchstabenleiste.",
+                "Feiner Vibrations-Klick beim Gleiten über die 120Hz-Buchstabenwelle.",
                 prefs.hapticFeedback
             ) { prefs.hapticFeedback = it }
         )
@@ -300,10 +385,10 @@ class SettingsActivity : AppCompatActivity() {
         }
         swipeRightSubtitle = rightSub
         navCard.addView(rightRow)
-        root.addView(navCard)
+        rootContainer.addView(navCard)
 
         // Sektion 4: Apps & System
-        root.addView(createSectionLabel("APPS & SYSTEM"))
+        rootContainer.addView(createSectionLabel("APPS & SYSTEM"))
         val sysCard = createCard()
         val (hiddenRow, _, hiddenTitle) = createActionRowWithTitle(
             "Ausgeblendete Apps",
@@ -318,19 +403,47 @@ class SettingsActivity : AppCompatActivity() {
             "Aktiviert diesen Launcher dauerhaft für die Home-Taste."
         ) { requestDefaultLauncher() }
         sysCard.addView(homeActionRow)
-        root.addView(sysCard)
+        rootContainer.addView(sysCard)
 
-        scroll.addView(root)
-        return scroll
+        scrollView.addView(rootContainer)
+
+        ViewCompat.setOnApplyWindowInsetsListener(scrollView) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            rootContainer.setPadding(dp(18), bars.top + dp(14), dp(18), bars.bottom + dp(36))
+            insets
+        }
+
+        return scrollView
     }
-        private fun refreshDynamicUi() {
+
+    private fun refreshDynamicUi() {
         val accent = prefs.accentColor
 
         previewTitle.setTextColor(accent)
+        previewDotClock.setAccentColor(accent)
+        when (prefs.clockStyle) {
+            1 -> {
+                previewDotClock.visibility = if (prefs.showClock) View.VISIBLE else View.GONE
+                previewTextClock.visibility = View.GONE
+            }
+            2 -> {
+                previewDotClock.visibility = View.GONE
+                previewTextClock.visibility = if (prefs.showClock) View.VISIBLE else View.GONE
+                previewTextClock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                previewTextClock.typeface = UiKit.monoTypeface(this, bold = true)
+            }
+            else -> {
+                previewDotClock.visibility = View.GONE
+                previewTextClock.visibility = if (prefs.showClock) View.VISIBLE else View.GONE
+                previewTextClock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
+                previewTextClock.typeface = UiKit.typefaceFor(this, 0, bold = false)
+            }
+        }
+
         val padV = dp(prefs.rowPaddingDp)
         for (tv in listOf(previewApp1, previewApp2)) {
             tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.textSizeSp)
-            tv.typeface = UiKit.typefaceFor(prefs.fontStyle, bold = (tv == previewApp1))
+            tv.typeface = UiKit.typefaceFor(this, prefs.fontStyle, bold = (tv == previewApp1))
             tv.setPadding(0, padV / 2, 0, padV / 2)
             tv.gravity = if (prefs.centerAlign) Gravity.CENTER_HORIZONTAL else Gravity.START
         }
@@ -356,6 +469,15 @@ class SettingsActivity : AppCompatActivity() {
             )
             chip.setTextColor(if (selected) Color.BLACK else UiKit.TEXT_SECONDARY)
         }
+        for ((id, chip) in clockChipViews) {
+            val selected = id == prefs.clockStyle
+            chip.background = UiKit.pillDrawable(
+                this,
+                if (selected) accent else UiKit.SURFACE_ELEVATED,
+                if (selected) accent else UiKit.BORDER_SUBTLE
+            )
+            chip.setTextColor(if (selected) Color.BLACK else UiKit.TEXT_SECONDARY)
+        }
 
         val allApps = repository.loadAllApps(includeHidden = true).associateBy { it.componentKey }
         val leftApp = prefs.swipeLeftApp?.let { allApps[it]?.label }
@@ -370,8 +492,8 @@ class SettingsActivity : AppCompatActivity() {
     private fun createSectionLabel(text: String): TextView = TextView(this).apply {
         this.text = text
         setTextColor(UiKit.TEXT_MUTED)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+        typeface = UiKit.monoTypeface(this@SettingsActivity, bold = true)
         letterSpacing = 0.14f
         setPadding(dp(6), dp(22), dp(6), dp(8))
     }
@@ -396,7 +518,7 @@ class SettingsActivity : AppCompatActivity() {
         this.text = text
         setTextColor(UiKit.TEXT_PRIMARY)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        typeface = UiKit.typefaceFor(this@SettingsActivity, 0, bold = true)
     }
 
     private fun createRowSubtitle(text: String): TextView = TextView(this).apply {
@@ -427,7 +549,7 @@ class SettingsActivity : AppCompatActivity() {
         textCol.addView(createRowSubtitle(subtitle))
 
         val sw = OledSwitchView(this).apply {
-            isChecked = initial
+            setCheckedImmediate(initial)
             accentColor = prefs.accentColor
             onCheckedChange = onChanged
         }
@@ -463,7 +585,7 @@ class SettingsActivity : AppCompatActivity() {
             text = "$initial $unit"
             setTextColor(UiKit.TEXT_SECONDARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            typeface = UiKit.monoTypeface(this@SettingsActivity, bold = true)
         }
         top.addView(titleView)
         top.addView(valueView)
@@ -533,7 +655,7 @@ class SettingsActivity : AppCompatActivity() {
             text = title
             setTextColor(UiKit.TEXT_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = UiKit.typefaceFor(this@SettingsActivity, 0, bold = true)
             setPadding(0, 0, 0, dp(12))
         })
 
@@ -563,7 +685,7 @@ class SettingsActivity : AppCompatActivity() {
 
         scroll.addView(list)
         content.addView(scroll)
-        dialogRef = UiKit.showBottomSheet(this, content)
+        dialogRef = UiKit.showBottomSheet(this, content, scrollView, prefs.blurEnabled)
     }
 
     private fun showHiddenAppsSheet() {
@@ -585,7 +707,7 @@ class SettingsActivity : AppCompatActivity() {
             text = "Antippen zum Einblenden"
             setTextColor(UiKit.TEXT_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = UiKit.typefaceFor(this@SettingsActivity, 0, bold = true)
             setPadding(0, 0, 0, dp(12))
         })
 
@@ -604,7 +726,7 @@ class SettingsActivity : AppCompatActivity() {
                 }
             })
         }
-        dialogRef = UiKit.showBottomSheet(this, content)
+        dialogRef = UiKit.showBottomSheet(this, content, scrollView, prefs.blurEnabled)
     }
 
     private fun requestDefaultLauncher() {
