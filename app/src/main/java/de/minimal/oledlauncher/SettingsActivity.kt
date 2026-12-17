@@ -112,7 +112,6 @@ class SettingsActivity : AppCompatActivity() {
             )
         }
 
-        // Kopfzeile
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -141,7 +140,7 @@ class SettingsActivity : AppCompatActivity() {
             typeface = UiKit.typefaceFor(this@SettingsActivity, 0, bold = false)
         })
         titleCol.addView(TextView(this).apply {
-            text = "OLED LAUNCHER · AOD MAGNET V5"
+            text = "OLED LAUNCHER · AOD MAGNET V5.1"
             setTextColor(UiKit.TEXT_MUTED)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
             typeface = UiKit.monoTypeface(this@SettingsActivity, bold = false)
@@ -152,7 +151,7 @@ class SettingsActivity : AppCompatActivity() {
         header.addView(titleCol)
         rootContainer.addView(header)
 
-        // Live-Vorschau-Karte (zeigt Helligkeits-Kontrast zwischen Uhr und Apps)
+        // Live-Vorschau-Karte
         val previewCard = createCard().apply {
             setPadding(dp(18), dp(16), dp(18), dp(14))
         }
@@ -279,7 +278,7 @@ class SettingsActivity : AppCompatActivity() {
         aodCard.addView(
             createToggleRow(
                 "Pure-AOD / Zen-Modus",
-                "Im Ruhezustand nur Uhr und Favoriten. Volle Liste über die A–Z-Magnetleiste oder Wisch nach oben.",
+                "Optional: Blendet im Ruhezustand die A–Z-Liste aus und zeigt nur Uhr & Favoriten.",
                 prefs.zenMode
             ) { prefs.zenMode = it }
         )
@@ -374,7 +373,7 @@ class SettingsActivity : AppCompatActivity() {
         )
         rootContainer.addView(aodCard)
 
-        // Sektion 3: Design, Typografie & Effekte
+        // Sektion 3: Design & Typografie
         rootContainer.addView(createSectionLabel("DESIGN & TYPOGRAFIE"))
         val styleCard = createCard()
 
@@ -444,8 +443,8 @@ class SettingsActivity : AppCompatActivity() {
             createSliderRow(
                 title = "Schriftgröße",
                 subtitle = "Textgröße der App-Namen im unteren Daumenbereich.",
-                min = 14,
-                max = 30,
+                min = 13,
+                max = 28,
                 initial = prefs.textSizeSp.toInt(),
                 unit = "sp"
             ) { value ->
@@ -507,7 +506,7 @@ class SettingsActivity : AppCompatActivity() {
         navCard.addView(
             createToggleRow(
                 "Linkshänder-Spiegelung",
-                "Spiegelt die A–Z-Magnetleiste an den linken Rand (Magnet zieht nach innen).",
+                "Spiegelt die A–Z-Magnetleiste an den linken Rand (Magnet greift ab der Mitte).",
                 prefs.leftHandedMode
             ) { prefs.leftHandedMode = it }
         )

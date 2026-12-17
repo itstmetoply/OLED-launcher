@@ -96,9 +96,9 @@ class MainActivity : AppCompatActivity() {
 
     private var listWaveSigmaPx: Float = 0f
     private var listWavePullPx: Float = 0f
-    private var listMagnetPullPx: Float = 0f
     private var capturedAppEntry: AppEntry? = null
     private var capturedAdapterPos: Int = -1
+    private val rowSuctionMap = HashMap<View, Float>()
 
     private lateinit var adapter: AppListAdapter
     private lateinit var gestureDetector: GestureDetector
@@ -124,9 +124,8 @@ class MainActivity : AppCompatActivity() {
 
         prefs = LauncherPrefs(this)
         repository = AppRepository(this, prefs)
-        listWaveSigmaPx = UiKit.dpF(this, 94f)
-        listWavePullPx = UiKit.dpF(this, 36f)
-        listMagnetPullPx = UiKit.dpF(this, 58f)
+        listWaveSigmaPx = UiKit.dpF(this, 88f)
+        listWavePullPx = UiKit.dpF(this, 26f)
 
         UiKit.applyOledSystemBars(this, prefs.hideStatusBar)
         setupGestureDetectors()
@@ -153,6 +152,7 @@ class MainActivity : AppCompatActivity() {
         zenDrawerOpen = false
         capturedAppEntry = null
         capturedAdapterPos = -1
+        rowSuctionMap.clear()
         updateClockAndPalette(shiftPixels = false)
         reloadApps()
 
@@ -241,7 +241,6 @@ class MainActivity : AppCompatActivity() {
     private fun applyVisualPreferences(isNight: Boolean, isEco: Boolean) {
         clockContainer.visibility = if (prefs.showClock) View.VISIBLE else View.GONE
 
-        // Scrubber links oder rechts spiegeln
         val leftHanded = prefs.leftHandedMode
         scrubberView.setLeftHanded(leftHanded)
         scrubberView.applyColors(palette.accent, palette.scrubberRest, palette.scrubberActiveDim)
@@ -252,10 +251,9 @@ class MainActivity : AppCompatActivity() {
             scrubberView.layoutParams = scrubLp
         }
 
-        // Listen-Padding an Einhand-Seite anpassen
         val sidePadLeft = if (leftHanded) dp(34) else 0
         val sidePadRight = if (leftHanded) 0 else dp(34)
-        listView.setPadding(sidePadLeft, dp(10), sidePadRight, listView.paddingBottom)
+        listView.setPadding(sidePadLeft, dp(8), sidePadRight, listView.paddingBottom)
 
         touchGlowView.setAccentColor(palette.accent)
         if (!prefs.touchGlowEnabled || isEco) touchGlowView.clear()
@@ -435,9 +433,9 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        // Zentrierter Always-On Header mit unauffälligen Icons oben rechts
+        // Zentrierter Always-On Header
         topFrame = FrameLayout(this).apply {
-            setPadding(dp(16), dp(34), dp(14), dp(16))
+            setPadding(dp(16), dp(34), dp(14), dp(14))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -447,7 +445,7 @@ class MainActivity : AppCompatActivity() {
         clockContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(12), dp(12), dp(12), dp(8))
+            setPadding(dp(12), dp(10), dp(12), dp(6))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -467,13 +465,8 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_HORIZONTAL
         }
 
-        dotClockView = DotClockView(this).apply {
-            visibility = View.GONE
-        }
-
-        stackedClockView = StackedClockView(this).apply {
-            visibility = View.GONE
-        }
+        dotClockView = DotClockView(this).apply { visibility = View.GONE }
+        stackedClockView = StackedClockView(this).apply { visibility = View.GONE }
 
         metaTextView = TextView(this).apply {
             setTextColor(UiKit.TEXT_SECONDARY)
@@ -502,7 +495,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_HORIZONTAL
             visibility = View.GONE
             maxLines = 1
-            setPadding(dp(12), dp(10), dp(12), dp(2))
+            setPadding(dp(12), dp(8), dp(12), dp(2))
             setOnClickListener { showAnchorSheet() }
         }
 
@@ -534,7 +527,7 @@ class MainActivity : AppCompatActivity() {
         topFrame.addView(clockContainer)
         topFrame.addView(iconsCol)
 
-        // Such-Pille (erscheint nur bei aktiver Suche)
+        // Such-Pille
         searchContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -600,8 +593,10 @@ class MainActivity : AppCompatActivity() {
         searchContainer.addView(searchInput)
         searchContainer.addView(clearButton)
 
-        // Hauptbereich: App-Liste weiter unten im Daumenbereich + 120Hz Ein-Daumen-Magnet
+        // Hauptbereich: Liste links + Magnet-Buchstabenleiste rechts (clipChildren = false für freies Ansaugen)
         val contentArea = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 0,
@@ -616,7 +611,7 @@ class MainActivity : AppCompatActivity() {
             dividerHeight = 0
             clipToPadding = false
             clipChildren = false
-            setPadding(0, dp(10), dp(34), dp(46))
+            setPadding(0, dp(8), dp(34), dp(46))
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             setSelector(android.R.color.transparent)
@@ -659,7 +654,7 @@ class MainActivity : AppCompatActivity() {
             background = UiKit.fadeEdgeDrawable(topToBottom = true)
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(26),
+                dp(24),
                 Gravity.TOP
             )
         }
@@ -668,30 +663,33 @@ class MainActivity : AppCompatActivity() {
             background = UiKit.fadeEdgeDrawable(topToBottom = false)
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(48),
+                dp(46),
                 Gravity.BOTTOM
             )
         }
 
         scrubberView = AlphabetScrubberView(this).apply {
-            setPadding(0, dp(10), 0, dp(22))
+            setPadding(0, dp(8), 0, dp(22))
             layoutParams = FrameLayout.LayoutParams(
                 dp(96),
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 Gravity.END
             )
-            onSectionSelected = { ch ->
+            onSectionSelected = { ch, fingerY ->
                 if (isEffectiveZen() && !zenDrawerOpen) {
                     zenDrawerOpen = true
                     rebuildRows(allowAutoLaunch = false)
                 }
                 val targetPos = sectionPositions[ch]
                 if (targetPos != null) {
-                    listView.setSelection(targetPos)
+                    // Ziel-Buchstabe landet genau auf Fingerhöhe, damit man geradeaus nach links ziehen kann
+                    val desiredTop = (fingerY - dp(26)).toInt().coerceAtLeast(0)
+                    listView.setSelectionFromTop(targetPos, desiredTop)
                     listView.post {
                         applyListWave(
                             scrubberView.currentWaveAmount,
                             scrubberView.currentMagnetAmount,
+                            scrubberView.currentFingerScreenX,
                             scrubberView.currentFingerY,
                             scrubberView.isInMagnetMode
                         )
@@ -714,6 +712,7 @@ class MainActivity : AppCompatActivity() {
                 if (active) {
                     capturedAppEntry = null
                     capturedAdapterPos = -1
+                    rowSuctionMap.clear()
                     if (isEffectiveZen() && !zenDrawerOpen) {
                         zenDrawerOpen = true
                         rebuildRows(allowAutoLaunch = false)
@@ -727,8 +726,8 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-            onWaveFrame = { waveAmt, magnetAmt, fingerY, magnetActive ->
-                applyListWave(waveAmt, magnetAmt, fingerY, magnetActive)
+            onWaveFrame = { waveAmt, magnetAmt, fingerScreenX, fingerY, magnetActive ->
+                applyListWave(waveAmt, magnetAmt, fingerScreenX, fingerY, magnetActive)
             }
         }
 
@@ -755,13 +754,13 @@ class MainActivity : AppCompatActivity() {
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
             val topSafe = maxOf(bars.top, cutout.top)
-            topFrame.setPadding(dp(16), topSafe + dp(28), dp(14), dp(16))
+            topFrame.setPadding(dp(16), topSafe + dp(26), dp(14), dp(14))
 
             val sidePadLeft = if (prefs.leftHandedMode) dp(34) else 0
             val sidePadRight = if (prefs.leftHandedMode) 0 else dp(34)
-            listView.setPadding(sidePadLeft, dp(10), sidePadRight, bars.bottom + dp(46))
-            scrubberView.setPadding(0, dp(10), 0, bars.bottom + dp(20))
-            (bottomFade.layoutParams as FrameLayout.LayoutParams).height = bars.bottom + dp(48)
+            listView.setPadding(sidePadLeft, dp(8), sidePadRight, bars.bottom + dp(46))
+            scrubberView.setPadding(0, dp(8), 0, bars.bottom + dp(20))
+            (bottomFade.layoutParams as FrameLayout.LayoutParams).height = bars.bottom + dp(46)
             bottomFade.requestLayout()
             insets
         }
@@ -770,14 +769,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Synchronisiert die App-Liste bei 120Hz mit der A-Z-Welle UND dem Ein-Daumen-Magneten:
-     *  - In Phase 1 (Rand): weiche Gauß-Welle zieht nahe App-Namen leicht mit.
-     *  - In Phase 2 (Magnet): die App direkt auf Daumenhöhe wird stark angezogen,
-     *    leuchtet hell auf (#FFFFFF / Nacht-Rot) und rastet haptisch ein.
+     * 120Hz-Synchronisation:
+     *  - Bis zur Mitte (Phase 1): sanfte Welle an der App-Liste, nichts ist zum Öffnen markiert.
+     *  - Ab der Bildschirmmitte (Phase 2): die App-Reihe auf Fingerhöhe (egal ob direkt
+     *    berührt oder im freien Schwarz der Reihe) wird weich magnetisch Richtung Finger
+     *    angesaugt, leuchtet hell auf und öffnet sich erst beim Loslassen.
      */
     private fun applyListWave(
         waveAmt: Float,
         magnetAmt: Float,
+        fingerScreenX: Float,
         fingerY: Float,
         magnetActive: Boolean
     ) {
@@ -787,6 +788,7 @@ class MainActivity : AppCompatActivity() {
         val clampedWave = waveAmt.coerceIn(0f, 1.2f)
         val clampedMag = magnetAmt.coerceIn(0f, 1.2f)
         if (clampedWave <= 0.004f && clampedMag <= 0.004f) {
+            rowSuctionMap.clear()
             for (i in 0 until count) {
                 val child = listView.getChildAt(i) ?: continue
                 child.translationX = 0f
@@ -804,7 +806,7 @@ class MainActivity : AppCompatActivity() {
         var bestApp: AppEntry? = null
         var bestDist = Float.MAX_VALUE
 
-        if (magnetActive || clampedMag > 0.05f) {
+        if (magnetActive) {
             for (i in 0 until count) {
                 val adapterPos = firstPos + i
                 val row = rows.getOrNull(adapterPos) as? ListRow.App ?: continue
@@ -818,7 +820,7 @@ class MainActivity : AppCompatActivity() {
                     bestApp = row.entry
                 }
             }
-            if (magnetActive && bestAdapterPos != -1 && bestAdapterPos != capturedAdapterPos) {
+            if (bestAdapterPos != -1 && bestAdapterPos != capturedAdapterPos) {
                 capturedAdapterPos = bestAdapterPos
                 capturedAppEntry = bestApp
                 if (prefs.hapticFeedback) {
@@ -829,11 +831,10 @@ class MainActivity : AppCompatActivity() {
 
         val centered = prefs.centerAlign
         val leftHanded = prefs.leftHandedMode
-        val pullDir = if (leftHanded) {
-            if (centered) -1f else 0.7f
-        } else {
-            if (centered) 0.75f else 1f
-        }
+        val containerW = listView.width.toFloat().coerceAtLeast(1f)
+        val thumbClearancePx = dp(28).toFloat()
+        val maxPullPx = containerW * 0.46f
+        val minPopPx = dp(18).toFloat()
         val wNorm = clampedWave.coerceIn(0f, 1f)
         val mNorm = clampedMag.coerceIn(0f, 1f)
 
@@ -843,31 +844,55 @@ class MainActivity : AppCompatActivity() {
             val dy = childCenterY - fingerY
             val gaussian = exp(-(dy * dy) / (2f * listWaveSigmaPx * listWaveSigmaPx))
             val lift = (gaussian * clampedWave).coerceIn(0f, 1.2f)
-            val isCaptured = (i == bestChildIndex) && mNorm > 0.05f
 
-            child.pivotX = if (centered) child.width * 0.5f else dp(24).toFloat()
+            val targetSuction = if (magnetActive && i == bestChildIndex) mNorm else 0f
+            val prevSuction = rowSuctionMap[child] ?: 0f
+            val suction = prevSuction + (targetSuction - prevSuction) * 0.28f
+            val cleanSuction = if (abs(targetSuction - suction) < 0.005f) targetSuction else suction
+            rowSuctionMap[child] = cleanSuction
+
+            child.pivotX = if (centered) child.width * 0.5f else dp(22).toFloat()
             child.pivotY = child.height * 0.5f
 
-            if (isCaptured) {
-                val baseShift = lift * listWavePullPx
-                val extraMagShift = mNorm * listMagnetPullPx
-                child.translationX = pullDir * maxOf(baseShift, extraMagShift)
-                val scale = 1f + maxOf(lift * 0.12f, mNorm * 0.20f)
+            if (cleanSuction > 0.01f) {
+                val tv = child as? TextView
+                val textWidth = if (tv != null) tv.paint.measureText(tv.text.toString()) else dp(90).toFloat()
+                val textStart = if (centered) {
+                    (child.width - textWidth) * 0.5f
+                } else {
+                    child.paddingLeft.toFloat()
+                }
+                val textEnd = textStart + textWidth
+
+                val desiredShift = if (leftHanded) {
+                    val desiredLeft = fingerScreenX + thumbClearancePx
+                    (desiredLeft - textStart).coerceIn(minPopPx, maxPullPx)
+                } else {
+                    val desiredRight = fingerScreenX - thumbClearancePx
+                    (desiredRight - textEnd).coerceIn(minPopPx, maxPullPx)
+                }
+
+                val waveShift = lift * listWavePullPx * (if (leftHanded) 0.5f else 1f)
+                child.translationX = waveShift * (1f - cleanSuction) + desiredShift * cleanSuction
+
+                val maxScale = if (textWidth > containerW * 0.45f) 1.13f else 1.22f
+                val scale = 1f + maxOf(lift * 0.09f, cleanSuction * (maxScale - 1f))
                 child.scaleX = scale
                 child.scaleY = scale
-                child.alpha = 1f
-                blendTextColor(child, palette.capturedText, mNorm)
+                child.alpha = (0.35f + 0.65f * cleanSuction).coerceIn(0.35f, 1f)
+                blendTextColor(child, palette.capturedText, cleanSuction)
             } else {
-                val waveShift = lift * listWavePullPx * (1f - mNorm * 0.55f)
-                child.translationX = pullDir * waveShift
-                val scale = 1f + lift * 0.11f * (1f - mNorm * 0.6f)
+                val dir = if (leftHanded) 0.5f else 1f
+                val waveShift = lift * listWavePullPx * dir * (1f - mNorm * 0.65f)
+                child.translationX = waveShift
+                val scale = 1f + lift * 0.09f * (1f - mNorm * 0.7f)
                 child.scaleX = scale
                 child.scaleY = scale
 
-                val waveFocusAlpha = 0.24f + 0.76f * gaussian
-                val magnetDimAlpha = 0.16f + 0.16f * gaussian
+                val waveFocusAlpha = 0.28f + 0.72f * gaussian
+                val magnetDimAlpha = 0.14f + 0.14f * gaussian
                 val targetAlpha = waveFocusAlpha * (1f - mNorm) + magnetDimAlpha * mNorm
-                child.alpha = (1f - wNorm * (1f - targetAlpha)).coerceIn(0.15f, 1f)
+                child.alpha = (1f - wNorm * (1f - targetAlpha)).coerceIn(0.14f, 1f)
                 restoreBaseTextColor(child)
             }
         }
@@ -1289,7 +1314,6 @@ class MainActivity : AppCompatActivity() {
         }
         val appByKey = activeApps.associateBy { it.componentKey }
 
-        // Favoriten-Quelle: Fokus-Favoriten > Dynamische Meistgenutzt > Normale Favoriten
         val favKeys = when {
             focusActive && prefs.getFocusFavorites().isNotEmpty() -> prefs.getFocusFavorites()
             prefs.useDynamicFavorites && prefs.getTopUsedApps(5).isNotEmpty() -> prefs.getTopUsedApps(5)
@@ -1322,9 +1346,9 @@ class MainActivity : AppCompatActivity() {
                 for (fav in favorites) {
                     rows.add(ListRow.App(fav, isFavoriteSection = true))
                 }
-                rows.add(ListRow.Hint("$sideHint ZIEHEN · NACH INNEN FÜR MAGNET"))
+                rows.add(ListRow.Hint("$sideHint ZIEHEN · AB MITTE = MAGNET"))
             } else {
-                rows.add(ListRow.Hint("$sideHint ZIEHEN FÜR ALLE APPS  ·  LANG DRÜCKEN FÜR FAVORITEN"))
+                rows.add(ListRow.Hint("$sideHint ZIEHEN FÜR ALLE APPS  ·  ANTIPPEN ZUM ÖFFNEN"))
             }
             adapter.notifyDataSetChanged()
             return
@@ -1606,10 +1630,10 @@ class MainActivity : AppCompatActivity() {
                 is ListRow.Header -> {
                     val tv = (convertView as? TextView) ?: TextView(this@MainActivity).apply {
                         background = null
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
                         typeface = UiKit.monoTypeface(this@MainActivity, bold = true)
                         letterSpacing = 0.16f
-                        setPadding(dp(24), dp(14), dp(14), dp(4))
+                        setPadding(dp(22), dp(12), dp(14), dp(3))
                     }
                     val col = if (row.isFavoriteHeader) palette.accent else palette.headerText
                     tv.text = row.title
@@ -1621,7 +1645,7 @@ class MainActivity : AppCompatActivity() {
                 is ListRow.Divider -> {
                     val box = (convertView as? FrameLayout) ?: FrameLayout(this@MainActivity).apply {
                         background = null
-                        setPadding(dp(24), dp(10), dp(14), dp(6))
+                        setPadding(dp(22), dp(8), dp(14), dp(5))
                         addView(View(this@MainActivity).apply {
                             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
                         })
@@ -1635,7 +1659,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     val padV = dp(prefs.rowPaddingDp)
                     val col = if (row.isFavoriteSection) palette.favText else palette.appText
-                    tv.setPadding(dp(24), padV, dp(14), padV)
+                    tv.setPadding(dp(22), padV, dp(14), padV)
                     tv.text = row.entry.label
                     tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.textSizeSp)
                     tv.typeface = UiKit.typefaceFor(this@MainActivity, prefs.fontStyle, bold = row.isFavoriteSection)
@@ -1648,14 +1672,14 @@ class MainActivity : AppCompatActivity() {
                 is ListRow.Hint -> {
                     val tv = (convertView as? TextView) ?: TextView(this@MainActivity).apply {
                         background = null
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
                         typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
                         letterSpacing = 0.10f
-                        setPadding(dp(24), dp(24), dp(24), dp(14))
+                        setPadding(dp(22), dp(24), dp(22), dp(14))
                     }
                     tv.text = row.text
-                    tv.setTextColor(palette.scrubberRest)
-                    tv.tag = palette.scrubberRest
+                    tv.setTextColor(palette.metaText)
+                    tv.tag = palette.metaText
                     tv.gravity = if (prefs.centerAlign) Gravity.CENTER_HORIZONTAL else Gravity.START
                     tv
                 }
@@ -1664,6 +1688,7 @@ class MainActivity : AppCompatActivity() {
             view.scaleX = 1f
             view.scaleY = 1f
             view.alpha = 1f
+            rowSuctionMap.remove(view)
             return view
         }
     }

@@ -22,15 +22,15 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getInt(KEY_CLOCK_STYLE, 3)
         set(value) = prefs.edit().putInt(KEY_CLOCK_STYLE, value.coerceIn(0, 3)).apply()
 
+    // Ab v5.1 standardmäßig AUS, damit alle App-Namen links direkt sichtbar sind
     var zenMode: Boolean
-        get() = prefs.getBoolean(KEY_ZEN_MODE, true)
-        set(value) = prefs.edit().putBoolean(KEY_ZEN_MODE, value).apply()
+        get() = prefs.getBoolean(KEY_ZEN_MODE_V6, false)
+        set(value) = prefs.edit().putBoolean(KEY_ZEN_MODE_V6, value).apply()
 
     var showBattery: Boolean
         get() = prefs.getBoolean(KEY_SHOW_BATTERY, true)
         set(value) = prefs.edit().putBoolean(KEY_SHOW_BATTERY, value).apply()
 
-    // Ab v5 standardmäßig true für echten Always-On-Look ohne doppelte Uhr
     var hideStatusBar: Boolean
         get() = prefs.getBoolean(KEY_HIDE_STATUS_BAR_V5, true)
         set(value) = prefs.edit().putBoolean(KEY_HIDE_STATUS_BAR_V5, value).apply()
@@ -76,13 +76,14 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_DYNAMIC_FAVS, false)
         set(value) = prefs.edit().putBoolean(KEY_DYNAMIC_FAVS, value).apply()
 
+    // Kompakter & ruhiger auf der linken Seite (Standard 16.5sp, 6dp)
     var textSizeSp: Float
-        get() = prefs.getFloat(KEY_TEXT_SIZE_V5, 18.5f)
-        set(value) = prefs.edit().putFloat(KEY_TEXT_SIZE_V5, value.coerceIn(14f, 30f)).apply()
+        get() = prefs.getFloat(KEY_TEXT_SIZE_V6, 16.5f)
+        set(value) = prefs.edit().putFloat(KEY_TEXT_SIZE_V6, value.coerceIn(13f, 28f)).apply()
 
     var rowPaddingDp: Int
-        get() = prefs.getInt(KEY_ROW_PADDING_V5, 8)
-        set(value) = prefs.edit().putInt(KEY_ROW_PADDING_V5, value.coerceIn(4, 18)).apply()
+        get() = prefs.getInt(KEY_ROW_PADDING_V6, 6)
+        set(value) = prefs.edit().putInt(KEY_ROW_PADDING_V6, value.coerceIn(4, 18)).apply()
 
     // 0 = Space Grotesk (Clean), 1 = JetBrains Mono (Tech), 2 = Editorial Serif
     var fontStyle: Int
@@ -94,7 +95,6 @@ class LauncherPrefs(context: Context) {
         set(value) = prefs.edit().putInt(KEY_ACCENT_COLOR, value).apply()
 
     // --- Modi, Zeitplan, Akku-Eco, Bremse & Tages-Anker ---
-    // 0 = Alltag, 1 = Fokus, 2 = Nacht (Rotlicht)
     var activeMode: Int
         get() = prefs.getInt(KEY_ACTIVE_MODE, MODE_NORMAL).coerceIn(0, 2)
         set(value) = prefs.edit().putInt(KEY_ACTIVE_MODE, value.coerceIn(0, 2)).apply()
@@ -123,7 +123,7 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getString(KEY_DAILY_ANCHOR, "") ?: ""
         set(value) = prefs.edit().putString(KEY_DAILY_ANCHOR, value.trim()).apply()
 
-    // --- Gesten (App-Key ODER Hardware-Action-Konstante) ---
+    // --- Gesten ---
     var swipeLeftAction: String?
         get() = prefs.getString(KEY_SWIPE_LEFT, null)
         set(value) = prefs.edit().putString(KEY_SWIPE_LEFT, value).apply()
@@ -170,17 +170,13 @@ class LauncherPrefs(context: Context) {
         else -> "Alltag"
     }
 
-    // --- Favoriten (Alltag & Fokus getrennt) ---
+    // --- Favoriten ---
     fun getFavorites(): List<String> = readOrderedList(KEY_FAVORITES)
-
     fun isFavorite(componentKey: String): Boolean = getFavorites().contains(componentKey)
-
     fun toggleFavorite(componentKey: String): Boolean = toggleOrderedList(KEY_FAVORITES, componentKey)
 
     fun getFocusFavorites(): List<String> = readOrderedList(KEY_FOCUS_FAVORITES)
-
     fun isFocusFavorite(componentKey: String): Boolean = getFocusFavorites().contains(componentKey)
-
     fun toggleFocusFavorite(componentKey: String): Boolean = toggleOrderedList(KEY_FOCUS_FAVORITES, componentKey)
 
     private fun readOrderedList(key: String): List<String> {
@@ -202,7 +198,7 @@ class LauncherPrefs(context: Context) {
         return added
     }
 
-    // --- Dauerhaft ausgeblendete Apps ---
+    // --- Ausgeblendete Apps ---
     fun getHiddenApps(): Set<String> =
         prefs.getStringSet(KEY_HIDDEN, emptySet())?.toSet() ?: emptySet()
 
@@ -224,7 +220,7 @@ class LauncherPrefs(context: Context) {
         prefs.edit().putStringSet(KEY_HIDDEN, updated).apply()
     }
 
-    // --- Fokus-Modus: blockierte Ablenkungs-Apps ---
+    // --- Fokus-Modus blockierte Apps ---
     fun getFocusBlockedApps(): Set<String> =
         prefs.getStringSet(KEY_FOCUS_BLOCKED, emptySet())?.toSet() ?: emptySet()
 
@@ -243,7 +239,7 @@ class LauncherPrefs(context: Context) {
         return added
     }
 
-    // --- Achtsamkeits-Bremse pro App ---
+    // --- Achtsamkeits-Bremse ---
     fun getPausedApps(): Set<String> =
         prefs.getStringSet(KEY_PAUSED_APPS, emptySet())?.toSet() ?: emptySet()
 
@@ -276,7 +272,7 @@ class LauncherPrefs(context: Context) {
         editor.apply()
     }
 
-    // --- Lokaler Nutzungszähler (100% offline, ohne UsageStats-Berechtigung) ---
+    // --- Lokaler Nutzungszähler ---
     fun recordAppLaunch(componentKey: String) {
         val count = getLaunchCount(componentKey) + 1
         prefs.edit().putInt(KEY_USAGE_PREFIX + componentKey, count).apply()
@@ -293,10 +289,10 @@ class LauncherPrefs(context: Context) {
             .map { it.key.removePrefix(KEY_USAGE_PREFIX) }
     }
 
-    // --- Lokales JSON-Backup (Export / Import) ---
+    // --- JSON-Backup ---
     fun exportToJson(): String {
         val root = JSONObject()
-        root.put("version", 5)
+        root.put("version", 6)
         root.put("showClock", showClock)
         root.put("clockStyle", clockStyle)
         root.put("zenMode", zenMode)
@@ -352,7 +348,6 @@ class LauncherPrefs(context: Context) {
             val root = JSONObject(raw)
             val editor = prefs.edit()
 
-            // Alte Umbenennungen & Nutzungszähler bereinigen
             for (k in prefs.all.keys) {
                 if (k.startsWith(KEY_RENAME_PREFIX) || k.startsWith(KEY_USAGE_PREFIX)) {
                     editor.remove(k)
@@ -361,7 +356,7 @@ class LauncherPrefs(context: Context) {
 
             if (root.has("showClock")) editor.putBoolean(KEY_SHOW_CLOCK, root.getBoolean("showClock"))
             if (root.has("clockStyle")) editor.putInt(KEY_CLOCK_STYLE, root.getInt("clockStyle").coerceIn(0, 3))
-            if (root.has("zenMode")) editor.putBoolean(KEY_ZEN_MODE, root.getBoolean("zenMode"))
+            if (root.has("zenMode")) editor.putBoolean(KEY_ZEN_MODE_V6, root.getBoolean("zenMode"))
             if (root.has("showBattery")) editor.putBoolean(KEY_SHOW_BATTERY, root.getBoolean("showBattery"))
             if (root.has("hideStatusBar")) editor.putBoolean(KEY_HIDE_STATUS_BAR_V5, root.getBoolean("hideStatusBar"))
             if (root.has("pixelShiftEnabled")) editor.putBoolean(KEY_PIXEL_SHIFT, root.getBoolean("pixelShiftEnabled"))
@@ -374,8 +369,8 @@ class LauncherPrefs(context: Context) {
             if (root.has("autoLaunchSingleResult")) editor.putBoolean(KEY_AUTO_LAUNCH, root.getBoolean("autoLaunchSingleResult"))
             if (root.has("searchHiddenApps")) editor.putBoolean(KEY_SEARCH_HIDDEN, root.getBoolean("searchHiddenApps"))
             if (root.has("useDynamicFavorites")) editor.putBoolean(KEY_DYNAMIC_FAVS, root.getBoolean("useDynamicFavorites"))
-            if (root.has("textSizeSp")) editor.putFloat(KEY_TEXT_SIZE_V5, root.getDouble("textSizeSp").toFloat().coerceIn(14f, 30f))
-            if (root.has("rowPaddingDp")) editor.putInt(KEY_ROW_PADDING_V5, root.getInt("rowPaddingDp").coerceIn(4, 18))
+            if (root.has("textSizeSp")) editor.putFloat(KEY_TEXT_SIZE_V6, root.getDouble("textSizeSp").toFloat().coerceIn(13f, 28f))
+            if (root.has("rowPaddingDp")) editor.putInt(KEY_ROW_PADDING_V6, root.getInt("rowPaddingDp").coerceIn(4, 18))
             if (root.has("fontStyle")) editor.putInt(KEY_FONT_STYLE, root.getInt("fontStyle").coerceIn(0, 2))
             if (root.has("accentColor")) editor.putInt(KEY_ACCENT_COLOR, root.getInt("accentColor"))
             if (root.has("activeMode")) editor.putInt(KEY_ACTIVE_MODE, root.getInt("activeMode").coerceIn(0, 2))
@@ -458,7 +453,7 @@ class LauncherPrefs(context: Context) {
 
         private const val KEY_SHOW_CLOCK = "show_clock"
         private const val KEY_CLOCK_STYLE = "clock_style"
-        private const val KEY_ZEN_MODE = "zen_aod_mode"
+        private const val KEY_ZEN_MODE_V6 = "zen_aod_mode_v6"
         private const val KEY_SHOW_BATTERY = "show_battery"
         private const val KEY_HIDE_STATUS_BAR_V5 = "hide_status_bar_v5"
         private const val KEY_PIXEL_SHIFT = "pixel_shift_enabled"
@@ -471,8 +466,8 @@ class LauncherPrefs(context: Context) {
         private const val KEY_AUTO_LAUNCH = "auto_launch_single"
         private const val KEY_SEARCH_HIDDEN = "search_hidden_apps"
         private const val KEY_DYNAMIC_FAVS = "use_dynamic_favorites"
-        private const val KEY_TEXT_SIZE_V5 = "text_size_sp_v5"
-        private const val KEY_ROW_PADDING_V5 = "row_padding_dp_v5"
+        private const val KEY_TEXT_SIZE_V6 = "text_size_sp_v6"
+        private const val KEY_ROW_PADDING_V6 = "row_padding_dp_v6"
         private const val KEY_FONT_STYLE = "font_style"
         private const val KEY_ACCENT_COLOR = "accent_color"
         private const val KEY_ACTIVE_MODE = "active_mode"
