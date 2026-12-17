@@ -323,8 +323,7 @@ class SettingsActivity : AppCompatActivity() {
         scroll.addView(root)
         return scroll
     }
-
-    private fun refreshDynamicUi() {
+        private fun refreshDynamicUi() {
         val accent = prefs.accentColor
 
         previewTitle.setTextColor(accent)
@@ -525,4 +524,106 @@ class SettingsActivity : AppCompatActivity() {
         return Triple(row, subTv, titleTv)
     }
 
-    private fun showAppPickerSheet(tit
+    private fun showAppPickerSheet(title: String, onSelected: (String?) -> Unit) {
+        var dialogRef: android.app.Dialog? = null
+        val apps = repository.loadAllApps(includeHidden = true)
+
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(TextView(this).apply {
+            text = title
+            setTextColor(UiKit.TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setPadding(0, 0, 0, dp(12))
+        })
+
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(360))
+        }
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        fun addItem(label: String, color: Int, onClick: () -> Unit) {
+            list.addView(TextView(this).apply {
+                text = label
+                setTextColor(color)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+                background = UiKit.rippleSelectable(this@SettingsActivity, 10f)
+                setPadding(dp(10), dp(12), dp(10), dp(12))
+                setOnClickListener {
+                    dialogRef?.dismiss()
+                    onClick()
+                }
+            })
+        }
+
+        addItem("Nicht belegt (deaktivieren)", UiKit.TEXT_SECONDARY) { onSelected(null) }
+        for (app in apps) {
+            addItem(app.label, UiKit.TEXT_PRIMARY) { onSelected(app.componentKey) }
+        }
+
+        scroll.addView(list)
+        content.addView(scroll)
+        dialogRef = UiKit.showBottomSheet(this, content)
+    }
+
+    private fun showHiddenAppsSheet() {
+        val hiddenKeys = prefs.getHiddenApps()
+        if (hiddenKeys.isEmpty()) {
+            Toast.makeText(this, "Keine ausgeblendeten Apps", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val hiddenEntries = repository.loadAllApps(includeHidden = true)
+            .filter { hiddenKeys.contains(it.componentKey) }
+        if (hiddenEntries.isEmpty()) {
+            Toast.makeText(this, "Keine ausgeblendeten Apps gefunden", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        var dialogRef: android.app.Dialog? = null
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(TextView(this).apply {
+            text = "Antippen zum Einblenden"
+            setTextColor(UiKit.TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setPadding(0, 0, 0, dp(12))
+        })
+
+        for (entry in hiddenEntries) {
+            content.addView(TextView(this).apply {
+                text = entry.label
+                setTextColor(UiKit.TEXT_PRIMARY)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                background = UiKit.rippleSelectable(this@SettingsActivity, 10f)
+                setPadding(dp(10), dp(12), dp(10), dp(12))
+                setOnClickListener {
+                    prefs.unhideApp(entry.componentKey)
+                    dialogRef?.dismiss()
+                    refreshDynamicUi()
+                    Toast.makeText(this@SettingsActivity, "${entry.label} wieder sichtbar", Toast.LENGTH_SHORT).show()
+                }
+            })
+        }
+        dialogRef = UiKit.showBottomSheet(this, content)
+    }
+
+    private fun requestDefaultLauncher() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val rm = getSystemService(RoleManager::class.java)
+            if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_HOME) && !rm.isRoleHeld(RoleManager.ROLE_HOME)) {
+                try {
+                    roleLauncher.launch(rm.createRequestRoleIntent(RoleManager.ROLE_HOME))
+                    return
+                } catch (_: Exception) {
+                }
+            }
+        }
+        try {
+            startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+        } catch (_: Exception) {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
+    private fun dp(value: Int): Int = UiKit.dp(this, value)
+}
