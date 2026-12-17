@@ -13,10 +13,14 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_SHOW_CLOCK, true)
         set(value) = prefs.edit().putBoolean(KEY_SHOW_CLOCK, value).apply()
 
-    // 0 = Clean Typo, 1 = Dot-Matrix, 2 = Kompakt
+    // 0 = Clean Typo, 1 = Dot-Matrix, 2 = Kompakt, 3 = AOD Gestapelt
     var clockStyle: Int
-        get() = prefs.getInt(KEY_CLOCK_STYLE, 1)
-        set(value) = prefs.edit().putInt(KEY_CLOCK_STYLE, value.coerceIn(0, 2)).apply()
+        get() = prefs.getInt(KEY_CLOCK_STYLE, 3)
+        set(value) = prefs.edit().putInt(KEY_CLOCK_STYLE, value.coerceIn(0, 3)).apply()
+
+    var zenMode: Boolean
+        get() = prefs.getBoolean(KEY_ZEN_MODE, true)
+        set(value) = prefs.edit().putBoolean(KEY_ZEN_MODE, value).apply()
 
     var showBattery: Boolean
         get() = prefs.getBoolean(KEY_SHOW_BATTERY, true)
@@ -31,7 +35,7 @@ class LauncherPrefs(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_CENTER_ALIGN, value).apply()
 
     var touchGlowEnabled: Boolean
-        get() = prefs.getBoolean(KEY_TOUCH_GLOW, true)
+        get() = prefs.getBoolean(KEY_TOUCH_GLOW, false)
         set(value) = prefs.edit().putBoolean(KEY_TOUCH_GLOW, value).apply()
 
     var blurEnabled: Boolean
@@ -131,10 +135,11 @@ class LauncherPrefs(context: Context) {
     companion object {
         private const val KEY_SHOW_CLOCK = "show_clock"
         private const val KEY_CLOCK_STYLE = "clock_style"
+        private const val KEY_ZEN_MODE = "zen_aod_mode"
         private const val KEY_SHOW_BATTERY = "show_battery"
         private const val KEY_HIDE_STATUS_BAR = "hide_status_bar"
         private const val KEY_CENTER_ALIGN = "center_align"
-        private const val KEY_TOUCH_GLOW = "touch_glow_enabled"
+        private const val KEY_TOUCH_GLOW = "touch_glow_enabled_v4"
         private const val KEY_BLUR_ENABLED = "blur_enabled"
         private const val KEY_HAPTIC = "haptic_feedback"
         private const val KEY_AUTO_LAUNCH = "auto_launch_single"

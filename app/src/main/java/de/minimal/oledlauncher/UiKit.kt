@@ -35,13 +35,14 @@ import kotlin.math.sin
 object UiKit {
 
     val BG_OLED: Int = Color.BLACK
-    val SURFACE_CARD: Int = Color.parseColor("#0D0D0D")
-    val SURFACE_ELEVATED: Int = Color.parseColor("#141414")
-    val BORDER_SUBTLE: Int = Color.parseColor("#222222")
-    val DIVIDER: Int = Color.parseColor("#1A1A1A")
-    val TEXT_PRIMARY: Int = Color.WHITE
-    val TEXT_SECONDARY: Int = Color.parseColor("#8A8A8A")
-    val TEXT_MUTED: Int = Color.parseColor("#555555")
+    val SURFACE_CARD: Int = Color.parseColor("#0B0B0B")
+    val SURFACE_ELEVATED: Int = Color.parseColor("#131313")
+    val BORDER_SUBTLE: Int = Color.parseColor("#1E1E1E")
+    val DIVIDER: Int = Color.parseColor("#161616")
+    val TEXT_PRIMARY: Int = Color.parseColor("#EAEAEA")
+    val TEXT_APP_AOD: Int = Color.parseColor("#B6B6B6")
+    val TEXT_SECONDARY: Int = Color.parseColor("#7E7E7E")
+    val TEXT_MUTED: Int = Color.parseColor("#424242")
     val DANGER: Int = Color.parseColor("#FF453A")
 
     val ACCENT_OPTIONS: List<Pair<String, Int>> = listOf(
@@ -59,8 +60,9 @@ object UiKit {
     )
 
     val CLOCK_OPTIONS: List<Pair<Int, String>> = listOf(
+        3 to "AOD",
+        1 to "Dot",
         0 to "Clean",
-        1 to "Dot-Matrix",
         2 to "Kompakt"
     )
 
@@ -100,10 +102,6 @@ object UiKit {
             )
         }
 
-    /**
-     * Erzwingt pechschwarze Status- & 3-Tasten-Navigationsleiste inklusive Edge-to-Edge
-     * (behebt den weißen Balken auf HyperOS / MIUI / Android 14+).
-     */
     fun applyOledSystemBars(activity: Activity, hideStatusBar: Boolean = false) {
         val window = activity.window
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -209,7 +207,7 @@ object UiKit {
         )
         val mask = cardDrawable(context, radiusDp, Color.WHITE, Color.TRANSPARENT, 0f)
         return RippleDrawable(
-            ColorStateList.valueOf(Color.parseColor("#26FFFFFF")),
+            ColorStateList.valueOf(Color.parseColor("#22FFFFFF")),
             content,
             mask
         )
@@ -230,14 +228,13 @@ object UiKit {
             setPadding(dp(context, 20), dp(context, 10), dp(context, 20), dp(context, 28))
         }
 
-        // Zieh-Griff zum Wegwischen nach unten
         val handleZone = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(0, dp(context, 4), 0, dp(context, 16))
         }
         val handle = View(context).apply {
-            background = pillDrawable(context, Color.parseColor("#383838"))
+            background = pillDrawable(context, Color.parseColor("#343434"))
             layoutParams = LinearLayout.LayoutParams(dp(context, 42), dp(context, 4))
         }
         handleZone.addView(handle)
@@ -324,7 +321,7 @@ class LineIconView(
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = tint
         style = Paint.Style.STROKE
-        strokeWidth = UiKit.dpF(context, 1.75f)
+        strokeWidth = UiKit.dpF(context, 1.6f)
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
@@ -360,9 +357,9 @@ class LineIconView(
             }
             IconType.SETTINGS -> {
                 canvas.drawLine(w * 0.16f, h * 0.34f, w * 0.84f, h * 0.34f, strokePaint)
-                canvas.drawCircle(w * 0.36f, h * 0.34f, w * 0.10f, fillPaint)
+                canvas.drawCircle(w * 0.36f, h * 0.34f, w * 0.09f, fillPaint)
                 canvas.drawLine(w * 0.16f, h * 0.66f, w * 0.84f, h * 0.66f, strokePaint)
-                canvas.drawCircle(w * 0.64f, h * 0.66f, w * 0.10f, fillPaint)
+                canvas.drawCircle(w * 0.64f, h * 0.66f, w * 0.09f, fillPaint)
             }
             IconType.BACK -> {
                 canvas.drawLine(w * 0.24f, h * 0.50f, w * 0.80f, h * 0.50f, strokePaint)

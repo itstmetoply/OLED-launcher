@@ -31,6 +31,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var rootContainer: LinearLayout
     private lateinit var previewTitle: TextView
     private lateinit var previewDotClock: DotClockView
+    private lateinit var previewStackedClock: StackedClockView
     private lateinit var previewTextClock: TextView
     private lateinit var previewApp1: TextView
     private lateinit var previewApp2: TextView
@@ -103,7 +104,7 @@ class SettingsActivity : AppCompatActivity() {
             typeface = UiKit.typefaceFor(this@SettingsActivity, 0, bold = false)
         })
         titleCol.addView(TextView(this).apply {
-            text = "OLED LAUNCHER · KINETIC V3"
+            text = "OLED LAUNCHER · AOD V4"
             setTextColor(UiKit.TEXT_MUTED)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = UiKit.monoTypeface(this@SettingsActivity, bold = false)
@@ -114,7 +115,7 @@ class SettingsActivity : AppCompatActivity() {
         header.addView(titleCol)
         rootContainer.addView(header)
 
-        // Live-Vorschau-Karte (Uhr + App-Zeilen)
+        // Live-Vorschau-Karte
         val previewCard = createCard().apply {
             setPadding(dp(18), dp(14), dp(18), dp(14))
         }
@@ -130,6 +131,11 @@ class SettingsActivity : AppCompatActivity() {
             setTime("21:48")
             setPadding(0, 0, 0, dp(10))
         }
+        previewStackedClock = StackedClockView(this).apply {
+            setCompactScale(0.68f)
+            setTime("21:48")
+            setPadding(0, 0, 0, dp(10))
+        }
         previewTextClock = TextView(this).apply {
             text = "21:48"
             setTextColor(UiKit.TEXT_PRIMARY)
@@ -141,18 +147,27 @@ class SettingsActivity : AppCompatActivity() {
         }
         previewApp2 = TextView(this).apply {
             text = "Nachrichten"
-            setTextColor(Color.parseColor("#DCDCDC"))
+            setTextColor(UiKit.TEXT_APP_AOD)
         }
         previewCard.addView(previewTitle)
         previewCard.addView(previewDotClock)
+        previewCard.addView(previewStackedClock)
         previewCard.addView(previewTextClock)
         previewCard.addView(previewApp1)
         previewCard.addView(previewApp2)
         rootContainer.addView(previewCard)
 
-        // Sektion 1: Startbildschirm
-        rootContainer.addView(createSectionLabel("STARTBILDSCHIRM"))
+        // Sektion 1: Always-On Display & Startbildschirm
+        rootContainer.addView(createSectionLabel("ALWAYS-ON & STARTBILDSCHIRM"))
         val homeCard = createCard()
+        homeCard.addView(
+            createToggleRow(
+                "Pure-AOD / Zen-Modus",
+                "Zeigt im Ruhezustand nur Uhr und Favoriten. Die volle Liste erscheint beim Ziehen an der A–Z-Welle oder per Wisch nach oben.",
+                prefs.zenMode
+            ) { prefs.zenMode = it }
+        )
+        homeCard.addView(createInnerDivider())
         homeCard.addView(
             createToggleRow(
                 "Uhr & Datum anzeigen",
@@ -171,7 +186,7 @@ class SettingsActivity : AppCompatActivity() {
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
         clockBox.addView(createRowTitle("Uhr-Stil"))
-        clockBox.addView(createRowSubtitle("Wechsle zwischen Typografie, 5×7-Dot-Matrix oder Kompakt."))
+        clockBox.addView(createRowSubtitle("Gestapelte AOD-Uhr, 5×7-Dot-Matrix, Clean oder Kompakt."))
         val clockChipRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(12), 0, dp(2))
@@ -179,13 +194,13 @@ class SettingsActivity : AppCompatActivity() {
         for ((id, label) in UiKit.CLOCK_OPTIONS) {
             val chip = TextView(this).apply {
                 text = label
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 typeface = UiKit.monoTypeface(this@SettingsActivity, bold = false)
-                setPadding(dp(13), dp(8), dp(13), dp(8))
+                setPadding(dp(11), dp(8), dp(11), dp(8))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = dp(8) }
+                ).apply { marginEnd = dp(6) }
                 setOnClickListener {
                     prefs.clockStyle = id
                     refreshDynamicUi()
@@ -200,8 +215,8 @@ class SettingsActivity : AppCompatActivity() {
 
         homeCard.addView(
             createToggleRow(
-                "Akkustand im Header",
-                "Zeigt den aktuellen Ladestand dezent neben dem Datum an.",
+                "Akkustand & Instrumentenlinie",
+                "Zeigt Ladestand und eine hauchdünne Akkulinie unter dem Datum.",
                 prefs.showBattery
             ) { prefs.showBattery = it }
         )
@@ -233,13 +248,12 @@ class SettingsActivity : AppCompatActivity() {
         rootContainer.addView(createSectionLabel("DESIGN, PHYSIK & TYPOGRAFIE"))
         val styleCard = createCard()
 
-        // Akzentfarbe
         val accentBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
         accentBox.addView(createRowTitle("Akzentfarbe"))
-        accentBox.addView(createRowSubtitle("Farbe für aktive Schalter, Favoriten, Dot-Doppelpunkt & A–Z-Welle."))
+        accentBox.addView(createRowSubtitle("Farbe für aktive Schalter, Favoriten, Uhr-Punkt & A–Z-Welle."))
         val swatchRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(12), 0, dp(2))
@@ -264,7 +278,6 @@ class SettingsActivity : AppCompatActivity() {
         styleCard.addView(accentBox)
         styleCard.addView(createInnerDivider())
 
-        // Schriftstil
         val fontBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(14))
@@ -297,7 +310,6 @@ class SettingsActivity : AppCompatActivity() {
         styleCard.addView(fontBox)
         styleCard.addView(createInnerDivider())
 
-        // Schriftgröße
         styleCard.addView(
             createSliderRow(
                 title = "Schriftgröße",
@@ -313,7 +325,6 @@ class SettingsActivity : AppCompatActivity() {
         )
         styleCard.addView(createInnerDivider())
 
-        // Zeilenabstand
         styleCard.addView(
             createSliderRow(
                 title = "Zeilenabstand",
@@ -332,7 +343,7 @@ class SettingsActivity : AppCompatActivity() {
         styleCard.addView(
             createToggleRow(
                 "Taktiles Touch-Licht (GPU)",
-                "Subtiler Lichtkegel auf dem OLED-Schwarz, der deinem Finger folgt.",
+                "Optionaler Lichtkegel unter dem Finger (aus = maximal stromsparendes OLED-Schwarz).",
                 prefs.touchGlowEnabled
             ) { prefs.touchGlowEnabled = it }
         )
@@ -421,18 +432,27 @@ class SettingsActivity : AppCompatActivity() {
 
         previewTitle.setTextColor(accent)
         previewDotClock.setAccentColor(accent)
+        previewStackedClock.setAccentColor(accent)
         when (prefs.clockStyle) {
+            3 -> {
+                previewStackedClock.visibility = if (prefs.showClock) View.VISIBLE else View.GONE
+                previewDotClock.visibility = View.GONE
+                previewTextClock.visibility = View.GONE
+            }
             1 -> {
+                previewStackedClock.visibility = View.GONE
                 previewDotClock.visibility = if (prefs.showClock) View.VISIBLE else View.GONE
                 previewTextClock.visibility = View.GONE
             }
             2 -> {
+                previewStackedClock.visibility = View.GONE
                 previewDotClock.visibility = View.GONE
                 previewTextClock.visibility = if (prefs.showClock) View.VISIBLE else View.GONE
                 previewTextClock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
                 previewTextClock.typeface = UiKit.monoTypeface(this, bold = true)
             }
             else -> {
+                previewStackedClock.visibility = View.GONE
                 previewDotClock.visibility = View.GONE
                 previewTextClock.visibility = if (prefs.showClock) View.VISIBLE else View.GONE
                 previewTextClock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)

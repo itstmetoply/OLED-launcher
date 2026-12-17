@@ -14,6 +14,7 @@ import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
+import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -98,20 +99,32 @@ object MotionKit {
         }
     }
 
-    fun animateTapBounce(view: View, onEnd: () -> Unit) {
+    /**
+     * Rein typografisches Tap-Feedback ohne Hintergrund-Rechteck:
+     * Kurzes Aufleuchten der Schrift + sanftes Einzucken, Hintergrund bleibt 100% #000000.
+     */
+    fun animateTypographicTap(view: View, flashColor: Int, onEnd: () -> Unit) {
         view.animate().cancel()
+        val tv = view as? TextView
+        val originalColor = tv?.currentTextColor
+        if (tv != null) {
+            tv.setTextColor(flashColor)
+        }
         view.animate()
-            .scaleX(0.965f)
-            .scaleY(0.965f)
-            .alpha(0.75f)
-            .setDuration(75L)
+            .scaleX(0.955f)
+            .scaleY(0.955f)
+            .setDuration(65L)
             .withEndAction {
                 view.animate()
                     .scaleX(1f)
                     .scaleY(1f)
-                    .alpha(1f)
-                    .setDuration(110L)
-                    .withEndAction(onEnd)
+                    .setDuration(95L)
+                    .withEndAction {
+                        if (tv != null && originalColor != null) {
+                            tv.setTextColor(originalColor)
+                        }
+                        onEnd()
+                    }
                     .start()
             }
             .start()
@@ -128,12 +141,11 @@ object MotionKit {
 }
 
 /**
- * Subtiles OLED-Lichtfeld, das dem Finger folgt.
- * Nutzt AGSL RuntimeShader ab Android 13 (GPU), darunter einen weichen RadialGradient-Fallback.
+ * Optionales, subtiles OLED-Lichtfeld (standardmäßig aus für maximalen AOD-Stromsparmodus).
  */
 class TouchGlowView(context: Context) : View(context) {
 
-    private val radiusPx = UiKit.dpF(context, 150f)
+    private val radiusPx = UiKit.dpF(context, 140f)
     private val alphaSpring = SpringValue(0f, stiffness = 240f, dampingRatio = 0.92f)
     private val xSpring = SpringValue(0f, stiffness = 620f, dampingRatio = 0.95f)
     private val ySpring = SpringValue(0f, stiffness = 620f, dampingRatio = 0.95f)
@@ -181,18 +193,25 @@ class TouchGlowView(context: Context) : View(context) {
         invalidate()
     }
 
+    fun clear() {
+        alphaSpring.snapTo(0f)
+        running = false
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        invalidate()
+    }
+
     fun onGlobalTouch(event: MotionEvent) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 xSpring.snapTo(event.x)
                 ySpring.snapTo(event.y)
-                alphaSpring.target = 0.085f
+                alphaSpring.target = 0.075f
                 startLoop()
             }
             MotionEvent.ACTION_MOVE -> {
                 xSpring.target = event.x
                 ySpring.target = event.y
-                alphaSpring.target = 0.085f
+                alphaSpring.target = 0.075f
                 startLoop()
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {

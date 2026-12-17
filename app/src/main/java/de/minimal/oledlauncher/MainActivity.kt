@@ -44,6 +44,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.exp
 
 class MainActivity : AppCompatActivity() {
 
@@ -55,7 +56,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var clockContainer: LinearLayout
     private lateinit var timeTextView: TextView
     private lateinit var dotClockView: DotClockView
+    private lateinit var stackedClockView: StackedClockView
     private lateinit var metaTextView: TextView
+    private lateinit var batteryBarView: BatteryBarView
     private lateinit var searchContainer: LinearLayout
     private lateinit var searchInput: EditText
     private lateinit var listView: ListView
@@ -70,7 +73,10 @@ class MainActivity : AppCompatActivity() {
     private val rows = mutableListOf<ListRow>()
     private val sectionPositions = mutableMapOf<Char, Int>()
     private var currentQuery: String = ""
-    private var navBottomInsetPx: Int = 0
+    private var zenDrawerOpen: Boolean = false
+
+    private var listWaveSigmaPx: Float = 0f
+    private var listWavePullPx: Float = 0f
 
     private lateinit var adapter: AppListAdapter
     private lateinit var gestureDetector: GestureDetector
@@ -95,6 +101,8 @@ class MainActivity : AppCompatActivity() {
 
         prefs = LauncherPrefs(this)
         repository = AppRepository(this, prefs)
+        listWaveSigmaPx = UiKit.dpF(this, 96f)
+        listWavePullPx = UiKit.dpF(this, 42f)
 
         UiKit.applyOledSystemBars(this, prefs.hideStatusBar)
         setupGestureDetector()
@@ -102,8 +110,9 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (searchContainer.visibility == View.VISIBLE) {
-                    closeSearch()
+                when {
+                    searchContainer.visibility == View.VISIBLE -> closeSearch()
+                    prefs.zenMode && zenDrawerOpen -> closeZenDrawer()
                 }
             }
         })
@@ -116,12 +125,12 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         UiKit.applyOledSystemBars(this, prefs.hideStatusBar)
+        zenDrawerOpen = false
         applyVisualPreferences()
         updateClock()
         reloadApps()
 
-        // Dezentes, schnelles Einblenden bei Rückkehr aus einer App
-        mainColumn.alpha = 0.86f
+        mainColumn.alpha = 0.88f
         mainColumn.animate()
             .alpha(1f)
             .setDuration(150L)
@@ -137,8 +146,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (::touchGlowView.isInitialized && prefs.touchGlowEnabled) {
-            touchGlowView.onGlobalTouch(ev)
+        if (::touchGlowView.isInitialized) {
+            if (prefs.touchGlowEnabled) {
+                touchGlowView.onGlobalTouch(ev)
+            } else {
+                touchGlowView.clear()
+            }
         }
         return super.dispatchTouchEvent(ev)
     }
@@ -148,19 +161,31 @@ class MainActivity : AppCompatActivity() {
         clockContainer.visibility = if (prefs.showClock) View.VISIBLE else View.GONE
         scrubberView.setAccentColor(accent)
         touchGlowView.setAccentColor(accent)
+        if (!prefs.touchGlowEnabled) touchGlowView.clear()
         dotClockView.setAccentColor(accent)
+        stackedClockView.setAccentColor(accent)
+        batteryBarView.setAccentColor(accent)
+        batteryBarView.visibility = if (prefs.showBattery) View.VISIBLE else View.GONE
 
         overlayLetterView.setTextColor(accent)
-        overlayLetterView.background = UiKit.circleDrawable(this, UiKit.SURFACE_CARD, accent, 1.5f)
+        overlayLetterView.background = UiKit.circleDrawable(this, Color.parseColor("#080808"), accent, 1.3f)
         overlayLetterView.typeface = UiKit.monoTypeface(this, bold = true)
 
         when (prefs.clockStyle) {
+            3 -> {
+                stackedClockView.visibility = View.VISIBLE
+                dotClockView.visibility = View.GONE
+                timeTextView.visibility = View.GONE
+                metaTextView.setPadding(dp(2), dp(8), 0, 0)
+            }
             1 -> {
+                stackedClockView.visibility = View.GONE
                 dotClockView.visibility = View.VISIBLE
                 timeTextView.visibility = View.GONE
                 metaTextView.setPadding(dp(2), dp(8), 0, 0)
             }
             2 -> {
+                stackedClockView.visibility = View.GONE
                 dotClockView.visibility = View.GONE
                 timeTextView.visibility = View.VISIBLE
                 timeTextView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
@@ -168,9 +193,10 @@ class MainActivity : AppCompatActivity() {
                 metaTextView.setPadding(dp(1), dp(2), 0, 0)
             }
             else -> {
+                stackedClockView.visibility = View.GONE
                 dotClockView.visibility = View.GONE
                 timeTextView.visibility = View.VISIBLE
-                timeTextView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 42f)
+                timeTextView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 44f)
                 timeTextView.typeface = UiKit.typefaceFor(this, 0, bold = false)
                 metaTextView.setPadding(dp(2), dp(2), 0, 0)
             }
@@ -178,7 +204,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupGestureDetector() {
-        val swipeThreshold = UiKit.dpF(this, 64f)
+        val swipeThreshold = UiKit.dpF(this, 60f)
         gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onFling(
                 e1: MotionEvent?,
@@ -199,11 +225,14 @@ class MainActivity : AppCompatActivity() {
                             return true
                         }
                     }
-                } else if (diffY > swipeThreshold && abs(diffY) > abs(diffX)) {
+                } else if (abs(diffY) > swipeThreshold && abs(diffY) > abs(diffX)) {
                     val atTop = listView.firstVisiblePosition == 0 &&
                         (listView.childCount == 0 || listView.getChildAt(0).top >= 0)
-                    if (atTop && searchContainer.visibility != View.VISIBLE) {
+                    if (diffY > 0 && atTop && searchContainer.visibility != View.VISIBLE) {
                         openSearch()
+                        return true
+                    } else if (diffY < 0 && prefs.zenMode && !zenDrawerOpen) {
+                        openZenDrawer()
                         return true
                     }
                 }
@@ -226,11 +255,11 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        // Kopfzeile: Uhr + sauberes Monospace-Datum/Akku links, Vektor-Buttons rechts
+        // Kopfzeile: AOD-Uhr + Datum + dünne Akkulinie links, schwebende Linien-Icons rechts
         topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(22), dp(18), dp(16), dp(12))
+            gravity = Gravity.TOP
+            setPadding(dp(22), dp(22), dp(14), dp(14))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -240,7 +269,13 @@ class MainActivity : AppCompatActivity() {
         clockContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { openClockApp() }
+            setOnClickListener {
+                if (prefs.zenMode && zenDrawerOpen) {
+                    closeZenDrawer()
+                } else {
+                    openClockApp()
+                }
+            }
             setOnLongClickListener {
                 openSettings()
                 true
@@ -249,7 +284,7 @@ class MainActivity : AppCompatActivity() {
 
         timeTextView = TextView(this).apply {
             setTextColor(UiKit.TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 42f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 44f)
             typeface = UiKit.typefaceFor(this@MainActivity, 0, bold = false)
             letterSpacing = -0.03f
         }
@@ -258,28 +293,52 @@ class MainActivity : AppCompatActivity() {
             visibility = View.GONE
         }
 
+        stackedClockView = StackedClockView(this).apply {
+            visibility = View.GONE
+        }
+
         metaTextView = TextView(this).apply {
             setTextColor(UiKit.TEXT_SECONDARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
-            letterSpacing = 0.10f
-            setPadding(dp(2), dp(4), 0, 0)
+            letterSpacing = 0.12f
+            setPadding(dp(2), dp(6), 0, 0)
+        }
+
+        batteryBarView = BatteryBarView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(6)
+                marginStart = dp(2)
+            }
         }
 
         clockContainer.addView(timeTextView)
         clockContainer.addView(dotClockView)
+        clockContainer.addView(stackedClockView)
         clockContainer.addView(metaTextView)
+        clockContainer.addView(batteryBarView)
 
-        val searchButton = createHeaderIconButton(IconType.SEARCH) {
+        val iconsCol = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(2), 0, 0)
+        }
+
+        val searchButton = createFramelessIconButton(IconType.SEARCH) {
             if (searchContainer.visibility == View.VISIBLE) closeSearch() else openSearch()
         }
-        val settingsButton = createHeaderIconButton(IconType.SETTINGS) { openSettings() }
+        val settingsButton = createFramelessIconButton(IconType.SETTINGS) { openSettings() }
+
+        iconsCol.addView(searchButton)
+        iconsCol.addView(settingsButton)
 
         topBar.addView(clockContainer)
-        topBar.addView(searchButton)
-        topBar.addView(settingsButton)
+        topBar.addView(iconsCol)
 
-        // Abgerundete Such-Pille (animiert)
+        // Abgerundete Such-Pille (erscheint nur bei Suche)
         searchContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -329,10 +388,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         val clearButton = FrameLayout(this).apply {
-            background = UiKit.rippleSelectable(this@MainActivity, 999f)
             layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
             addView(
-                LineIconView(this@MainActivity, IconType.CLOSE, UiKit.TEXT_SECONDARY, 16),
+                LineIconView(this@MainActivity, IconType.CLOSE, UiKit.TEXT_SECONDARY, 15),
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -346,7 +404,7 @@ class MainActivity : AppCompatActivity() {
         searchContainer.addView(searchInput)
         searchContainer.addView(clearButton)
 
-        // Hauptbereich: FrameLayout mit Liste, OLED-Fade-Kanten & 120Hz-Wellen-Leiste
+        // Hauptbereich: App-Liste (ohne Tap-Kasten!) + OLED-Fades + synchrone 120Hz-Welle
         val contentArea = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -361,10 +419,12 @@ class MainActivity : AppCompatActivity() {
             divider = null
             dividerHeight = 0
             clipToPadding = false
-            setPadding(0, dp(10), dp(34), dp(42))
+            clipChildren = false
+            setPadding(0, dp(10), dp(34), dp(44))
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             setSelector(android.R.color.transparent)
+            isDrawSelectorOnTop = false
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -377,11 +437,20 @@ class MainActivity : AppCompatActivity() {
             }
 
             setOnItemClickListener { _, view, position, _ ->
-                val row = rows.getOrNull(position) as? ListRow.App ?: return@setOnItemClickListener
-                if (view != null) {
-                    MotionKit.animateTapBounce(view) { launchAndReset(row.entry) }
-                } else {
-                    launchAndReset(row.entry)
+                when (val row = rows.getOrNull(position)) {
+                    is ListRow.App -> {
+                        if (view != null) {
+                            MotionKit.animateTypographicTap(view, prefs.accentColor) {
+                                launchAndReset(row.entry)
+                            }
+                        } else {
+                            launchAndReset(row.entry)
+                        }
+                    }
+                    is ListRow.Hint -> {
+                        openZenDrawer()
+                    }
+                    else -> {}
                 }
             }
 
@@ -405,7 +474,7 @@ class MainActivity : AppCompatActivity() {
             background = UiKit.fadeEdgeDrawable(topToBottom = false)
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(46),
+                dp(48),
                 Gravity.BOTTOM
             )
         }
@@ -414,22 +483,36 @@ class MainActivity : AppCompatActivity() {
             setAccentColor(prefs.accentColor)
             setPadding(0, dp(10), 0, dp(20))
             layoutParams = FrameLayout.LayoutParams(
-                dp(82),
+                dp(96),
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 Gravity.END
             )
             onSectionSelected = { ch ->
+                if (prefs.zenMode && !zenDrawerOpen) {
+                    zenDrawerOpen = true
+                    rebuildRows(allowAutoLaunch = false)
+                }
                 overlayLetterView.text = ch.toString()
                 val targetPos = sectionPositions[ch]
                 if (targetPos != null) {
                     listView.setSelection(targetPos)
+                    listView.post {
+                        applyListWave(scrubberView.currentWaveAmount, scrubberView.currentFingerY)
+                    }
                     if (prefs.hapticFeedback) {
                         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     }
                 }
             }
             onScrubStateChanged = { active ->
+                if (active && prefs.zenMode && !zenDrawerOpen) {
+                    zenDrawerOpen = true
+                    rebuildRows(allowAutoLaunch = false)
+                }
                 animateLetterOverlay(active)
+            }
+            onWaveFrame = { waveAmt, fingerY ->
+                applyListWave(waveAmt, fingerY)
             }
         }
 
@@ -442,18 +525,18 @@ class MainActivity : AppCompatActivity() {
         mainColumn.addView(searchContainer)
         mainColumn.addView(contentArea)
 
-        // Runde Buchstaben-Blase beim Scrubben (sanft skaliert)
+        // Schwebende runde Buchstaben-Blase beim Scrubben
         overlayLetterView = TextView(this).apply {
             setTextColor(prefs.accentColor)
-            background = UiKit.circleDrawable(this@MainActivity, UiKit.SURFACE_CARD, prefs.accentColor, 1.5f)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 32f)
+            background = UiKit.circleDrawable(this@MainActivity, Color.parseColor("#080808"), prefs.accentColor, 1.3f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
             typeface = UiKit.monoTypeface(this@MainActivity, bold = true)
             gravity = Gravity.CENTER
             visibility = View.GONE
             alpha = 0f
             scaleX = 0.78f
             scaleY = 0.78f
-            layoutParams = FrameLayout.LayoutParams(dp(74), dp(74), Gravity.CENTER)
+            layoutParams = FrameLayout.LayoutParams(dp(70), dp(70), Gravity.CENTER)
         }
 
         touchGlowView = TouchGlowView(this).apply {
@@ -468,19 +551,87 @@ class MainActivity : AppCompatActivity() {
         root.addView(touchGlowView)
         root.addView(overlayLetterView)
 
-        // Saubere Edge-to-Edge System-Insets (kein weißer Balken unten!)
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            navBottomInsetPx = bars.bottom
-            topBar.setPadding(dp(22), bars.top + dp(16), dp(16), dp(12))
+            topBar.setPadding(dp(22), bars.top + dp(20), dp(14), dp(14))
             listView.setPadding(0, dp(10), dp(34), bars.bottom + dp(44))
             scrubberView.setPadding(0, dp(10), 0, bars.bottom + dp(18))
-            (bottomFade.layoutParams as FrameLayout.LayoutParams).height = bars.bottom + dp(46)
+            (bottomFade.layoutParams as FrameLayout.LayoutParams).height = bars.bottom + dp(48)
             bottomFade.requestLayout()
             insets
         }
 
         return root
+    }
+
+    /**
+     * Zieht die sichtbaren App-Namen synchron mit der 120Hz-Welle der A-Z-Leiste
+     * und dimmt nicht fokussierte Einträge weich ab (AOD-Spotlight).
+     */
+    private fun applyListWave(waveAmt: Float, fingerY: Float) {
+        val count = listView.childCount
+        if (count == 0) return
+
+        val clampedWave = waveAmt.coerceIn(0f, 1.2f)
+        if (clampedWave <= 0.004f) {
+            for (i in 0 until count) {
+                val child = listView.getChildAt(i) ?: continue
+                child.translationX = 0f
+                child.scaleX = 1f
+                child.scaleY = 1f
+                child.alpha = 1f
+            }
+            return
+        }
+
+        val centered = prefs.centerAlign
+        val leftPivotX = dp(22).toFloat()
+        val wNorm = clampedWave.coerceIn(0f, 1f)
+
+        for (i in 0 until count) {
+            val child = listView.getChildAt(i) ?: continue
+            val childCenterY = child.top + child.height * 0.5f
+            val dy = childCenterY - fingerY
+            val gaussian = exp(-(dy * dy) / (2f * listWaveSigmaPx * listWaveSigmaPx))
+            val lift = (gaussian * clampedWave).coerceIn(0f, 1.2f)
+
+            child.pivotX = if (centered) child.width * 0.5f else leftPivotX
+            child.pivotY = child.height * 0.5f
+
+            child.translationX = if (centered) {
+                -lift * (listWavePullPx * 0.65f)
+            } else {
+                lift * listWavePullPx
+            }
+
+            val scale = 1f + lift * 0.14f
+            child.scaleX = scale
+            child.scaleY = scale
+
+            val focusAlpha = 0.22f + 0.78f * gaussian
+            child.alpha = (1f - wNorm * (1f - focusAlpha)).coerceIn(0.20f, 1f)
+        }
+    }
+
+    private fun openZenDrawer() {
+        if (zenDrawerOpen) return
+        zenDrawerOpen = true
+        rebuildRows(allowAutoLaunch = false)
+        listView.alpha = 0f
+        listView.translationY = dp(18).toFloat()
+        listView.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(200L)
+            .setInterpolator(DecelerateInterpolator(2.2f))
+            .start()
+    }
+
+    private fun closeZenDrawer() {
+        if (!zenDrawerOpen) return
+        zenDrawerOpen = false
+        rebuildRows(allowAutoLaunch = false)
+        listView.setSelection(0)
     }
 
     private fun animateLetterOverlay(show: Boolean) {
@@ -491,7 +642,7 @@ class MainActivity : AppCompatActivity() {
                 .alpha(1f)
                 .scaleX(1f)
                 .scaleY(1f)
-                .setDuration(130L)
+                .setDuration(120L)
                 .setInterpolator(DecelerateInterpolator(2f))
                 .start()
         } else {
@@ -499,28 +650,44 @@ class MainActivity : AppCompatActivity() {
                 .alpha(0f)
                 .scaleX(0.78f)
                 .scaleY(0.78f)
-                .setDuration(140L)
+                .setDuration(130L)
                 .withEndAction { overlayLetterView.visibility = View.GONE }
                 .start()
         }
     }
 
-    private fun createHeaderIconButton(icon: IconType, onClick: () -> Unit): View =
-        FrameLayout(this).apply {
-            background = UiKit.rippleSelectable(this@MainActivity, 999f, UiKit.SURFACE_CARD, UiKit.BORDER_SUBTLE)
+    /**
+     * Rahmenlose, im OLED-Schwarz schwebende Icons ohne Kreis und ohne Kasten-Ripple.
+     */
+    private fun createFramelessIconButton(icon: IconType, onClick: () -> Unit): View {
+        val iconView = LineIconView(this, icon, Color.parseColor("#545454"), 18)
+        return FrameLayout(this).apply {
+            background = null
             layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
-                marginStart = dp(8)
+                marginStart = dp(4)
             }
             addView(
-                LineIconView(this@MainActivity, icon, UiKit.TEXT_SECONDARY, 18),
+                iconView,
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     Gravity.CENTER
                 )
             )
-            setOnClickListener { onClick() }
+            setOnClickListener {
+                iconView.animate().cancel()
+                iconView.animate()
+                    .scaleX(0.84f)
+                    .scaleY(0.84f)
+                    .setDuration(60L)
+                    .withEndAction {
+                        iconView.animate().scaleX(1f).scaleY(1f).setDuration(90L).start()
+                        onClick()
+                    }
+                    .start()
+            }
         }
+    }
 
     private fun maybeAskDefaultLauncherOnce() {
         if (prefs.askedDefaultLauncher || isDefaultLauncher()) return
@@ -668,28 +835,35 @@ class MainActivity : AppCompatActivity() {
         val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(now)
         timeTextView.text = timeStr
         dotClockView.setTime(timeStr)
+        stackedClockView.setTime(timeStr)
 
-        // Sauberes deutsches Kurzdatum ohne doppeltes "DO.,"
         val locale = Locale.getDefault()
         val dayName = SimpleDateFormat("EEE", locale).format(now).replace(".", "").uppercase(locale)
         val dayNum = SimpleDateFormat("d", locale).format(now)
         val monthName = SimpleDateFormat("MMM", locale).format(now).replace(".", "").uppercase(locale)
         val datePart = "$dayName $dayNum $monthName"
 
-        val batteryPart = if (prefs.showBattery) getBatteryText() else ""
-        metaTextView.text = if (batteryPart.isNotEmpty()) "$datePart  ·  $batteryPart" else datePart
+        val batteryInfo = readBatteryInfo()
+        if (prefs.showBattery && batteryInfo != null) {
+            val (pct, charging) = batteryInfo
+            batteryBarView.updateBattery(pct, charging)
+            val bText = if (charging) "⚡$pct%" else "$pct%"
+            metaTextView.text = "$datePart  ·  $bText"
+        } else {
+            metaTextView.text = datePart
+        }
     }
 
-    private fun getBatteryText(): String {
+    private fun readBatteryInfo(): Pair<Int, Boolean>? {
         val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
         val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-        if (level < 0 || scale <= 0) return ""
+        if (level < 0 || scale <= 0) return null
         val pct = (level * 100) / scale
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
             status == BatteryManager.BATTERY_STATUS_FULL
-        return if (charging) "⚡$pct%" else "$pct%"
+        return pct to charging
     }
 
     private fun reloadApps() {
@@ -728,11 +902,38 @@ class MainActivity : AppCompatActivity() {
 
         val appByKey = allApps.associateBy { it.componentKey }
         val favorites = prefs.getFavorites().mapNotNull { appByKey[it] }
-        val availableSections = mutableListOf<Char>()
+
+        // Verfügbare Sektionen für die A-Z-Leiste immer aus allen Apps berechnen
+        val allSections = mutableListOf<Char>()
+        if (favorites.isNotEmpty()) allSections.add('★')
+        var prevSec: Char? = null
+        for (app in allApps) {
+            val sec = app.indexChar
+            if (sec != prevSec) {
+                allSections.add(sec)
+                prevSec = sec
+            }
+        }
+        scrubberView.setSections(allSections)
+
+        // Pure-AOD / Zen-Modus im Ruhezustand: nur Favoriten (+ dezenter Hinweis)
+        if (prefs.zenMode && !zenDrawerOpen) {
+            if (favorites.isNotEmpty()) {
+                sectionPositions['★'] = rows.size
+                rows.add(ListRow.Header("FAVORITEN", '★', isFavoriteHeader = true))
+                for (fav in favorites) {
+                    rows.add(ListRow.App(fav, isFavoriteSection = true))
+                }
+                rows.add(ListRow.Hint("RECHTS ZIEHEN FÜR A–Z"))
+            } else {
+                rows.add(ListRow.Hint("RECHTS ZIEHEN FÜR ALLE APPS  ·  LANG DRÜCKEN FÜR FAVORITEN"))
+            }
+            adapter.notifyDataSetChanged()
+            return
+        }
 
         if (favorites.isNotEmpty()) {
             sectionPositions['★'] = rows.size
-            availableSections.add('★')
             rows.add(ListRow.Header("FAVORITEN", '★', isFavoriteHeader = true))
             for (fav in favorites) {
                 rows.add(ListRow.App(fav, isFavoriteSection = true))
@@ -745,14 +946,12 @@ class MainActivity : AppCompatActivity() {
             val sec = app.indexChar
             if (sec != lastSection) {
                 sectionPositions[sec] = rows.size
-                availableSections.add(sec)
                 rows.add(ListRow.Header(sec.toString(), sec, isFavoriteHeader = false))
                 lastSection = sec
             }
             rows.add(ListRow.App(app, isFavoriteSection = false))
         }
 
-        scrubberView.setSections(availableSections)
         adapter.notifyDataSetChanged()
     }
 
@@ -939,29 +1138,33 @@ class MainActivity : AppCompatActivity() {
         data class Header(val title: String, val sectionChar: Char, val isFavoriteHeader: Boolean) : ListRow()
         object Divider : ListRow()
         data class App(val entry: AppEntry, val isFavoriteSection: Boolean) : ListRow()
+        data class Hint(val text: String) : ListRow()
     }
 
     private inner class AppListAdapter : BaseAdapter() {
         override fun getCount(): Int = rows.size
         override fun getItem(position: Int): Any = rows[position]
         override fun getItemId(position: Int): Long = position.toLong()
-        override fun getViewTypeCount(): Int = 3
+        override fun getViewTypeCount(): Int = 4
         override fun getItemViewType(position: Int): Int = when (rows[position]) {
             is ListRow.Header -> 0
             is ListRow.Divider -> 1
             is ListRow.App -> 2
+            is ListRow.Hint -> 3
         }
 
-        override fun isEnabled(position: Int): Boolean = rows[position] is ListRow.App
+        override fun isEnabled(position: Int): Boolean =
+            rows[position] is ListRow.App || rows[position] is ListRow.Hint
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            return when (val row = rows[position]) {
+            val view = when (val row = rows[position]) {
                 is ListRow.Header -> {
                     val tv = (convertView as? TextView) ?: TextView(this@MainActivity).apply {
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                        background = null
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
                         typeface = UiKit.monoTypeface(this@MainActivity, bold = true)
                         letterSpacing = 0.16f
-                        setPadding(dp(22), dp(16), dp(12), dp(6))
+                        setPadding(dp(22), dp(18), dp(12), dp(6))
                     }
                     tv.text = row.title
                     tv.setTextColor(if (row.isFavoriteHeader) prefs.accentColor else UiKit.TEXT_MUTED)
@@ -970,7 +1173,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 is ListRow.Divider -> {
                     convertView ?: FrameLayout(this@MainActivity).apply {
-                        setPadding(dp(22), dp(10), dp(12), dp(6))
+                        background = null
+                        setPadding(dp(22), dp(12), dp(12), dp(6))
                         addView(View(this@MainActivity).apply {
                             setBackgroundColor(UiKit.DIVIDER)
                             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
@@ -978,8 +1182,9 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 is ListRow.App -> {
+                    // Kein Hintergrund, kein Ripple-Kasten – 100% reines OLED-Schwarz
                     val tv = (convertView as? TextView) ?: TextView(this@MainActivity).apply {
-                        background = UiKit.rippleSelectable(this@MainActivity, 10f)
+                        background = null
                     }
                     val padV = dp(prefs.rowPaddingDp)
                     tv.setPadding(dp(22), padV, dp(12), padV)
@@ -988,12 +1193,31 @@ class MainActivity : AppCompatActivity() {
                     tv.typeface = UiKit.typefaceFor(this@MainActivity, prefs.fontStyle, bold = row.isFavoriteSection)
                     tv.letterSpacing = if (prefs.fontStyle == 0) -0.01f else 0f
                     tv.setTextColor(
-                        if (row.isFavoriteSection) UiKit.TEXT_PRIMARY else Color.parseColor("#E0E0E0")
+                        if (row.isFavoriteSection) UiKit.TEXT_PRIMARY else UiKit.TEXT_APP_AOD
                     )
                     tv.gravity = if (prefs.centerAlign) Gravity.CENTER_HORIZONTAL else Gravity.START
                     tv
                 }
+                is ListRow.Hint -> {
+                    val tv = (convertView as? TextView) ?: TextView(this@MainActivity).apply {
+                        background = null
+                        setTextColor(Color.parseColor("#353535"))
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+                        typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
+                        letterSpacing = 0.10f
+                        setPadding(dp(22), dp(26), dp(22), dp(16))
+                    }
+                    tv.text = row.text
+                    tv.gravity = if (prefs.centerAlign) Gravity.CENTER_HORIZONTAL else Gravity.START
+                    tv
+                }
             }
+            // Recycelte Views sauber zurücksetzen
+            view.translationX = 0f
+            view.scaleX = 1f
+            view.scaleY = 1f
+            view.alpha = 1f
+            return view
         }
     }
 }

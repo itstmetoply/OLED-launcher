@@ -12,8 +12,9 @@ import android.view.View
 import kotlin.math.exp
 
 /**
- * 120Hz-Buchstabenleiste mit elastischer Gauß-Welle (Niagara-Physik).
- * Überlagert den rechten Rand, fängt Touches aber nur im äußersten 38dp-Streifen ab.
+ * Ultra-dezente A-Z-Buchstabenleiste im Ruhezustand (#292929),
+ * die bei Berührung in eine kräftige 120Hz-Gauß-Welle aufblüht
+ * und jeden Frame synchron an die App-Liste weitergibt.
  */
 class AlphabetScrubberView @JvmOverloads constructor(
     context: Context,
@@ -26,22 +27,30 @@ class AlphabetScrubberView @JvmOverloads constructor(
     private var isScrubbing: Boolean = false
 
     private var accentColor: Int = Color.WHITE
-    private val mutedColor: Int = Color.parseColor("#4F4F4F")
+    private val restingColor: Int = Color.parseColor("#292929")
+    private val activeDimColor: Int = Color.parseColor("#4C4C4C")
 
-    private val waveSpring = SpringValue(0f, stiffness = 420f, dampingRatio = 0.72f)
-    private val touchYSpring = SpringValue(0f, stiffness = 780f, dampingRatio = 0.88f)
+    private val waveSpring = SpringValue(0f, stiffness = 360f, dampingRatio = 0.68f)
+    private val touchYSpring = SpringValue(0f, stiffness = 760f, dampingRatio = 0.86f)
     private var animRunning = false
     private var lastFrameNanos = 0L
 
-    private val touchStripWidthPx = UiKit.dpF(context, 38f)
-    private val restRightInsetPx = UiKit.dpF(context, 16f)
-    private val maxWaveShiftPx = UiKit.dpF(context, 38f)
-    private val waveSigmaPx = UiKit.dpF(context, 54f)
-    private val baseTextPx = spToPx(10.5f)
-    private val maxTextPx = spToPx(19f)
+    private val touchStripWidthPx = UiKit.dpF(context, 42f)
+    private val restRightInsetPx = UiKit.dpF(context, 12f)
+    private val maxWaveShiftPx = UiKit.dpF(context, 58f)
+    private val waveSigmaPx = UiKit.dpF(context, 72f)
+    private val baseTextPx = spToPx(9.2f)
+    private val maxTextPx = spToPx(22f)
 
     var onSectionSelected: ((Char) -> Unit)? = null
     var onScrubStateChanged: ((Boolean) -> Unit)? = null
+    var onWaveFrame: ((waveAmount: Float, fingerY: Float) -> Unit)? = null
+
+    val currentWaveAmount: Float
+        get() = waveSpring.value
+
+    val currentFingerY: Float
+        get() = touchYSpring.value
 
     private val regularTypeface = UiKit.monoTypeface(context, bold = false)
     private val boldTypeface = UiKit.monoTypeface(context, bold = true)
@@ -62,12 +71,14 @@ class AlphabetScrubberView @JvmOverloads constructor(
             val a1 = waveSpring.step(dt)
             val a2 = touchYSpring.step(dt)
             invalidate()
+            onWaveFrame?.invoke(waveSpring.value, touchYSpring.value)
 
             if (a1 || a2) {
                 Choreographer.getInstance().postFrameCallback(this)
             } else {
                 animRunning = false
                 lastFrameNanos = 0L
+                onWaveFrame?.invoke(0f, touchYSpring.value)
             }
         }
     }
@@ -106,15 +117,17 @@ class AlphabetScrubberView @JvmOverloads constructor(
 
         val step = availableHeight.toFloat() / sections.size
         val baseX = width - restRightInsetPx
-        val waveAmt = waveSpring.value.coerceIn(0f, 1.15f)
+        val waveAmt = waveSpring.value.coerceIn(0f, 1.2f)
         val fingerY = touchYSpring.value
 
-        // Subtiler vertikaler Indikator-Punkt am rechten Rand beim Ziehen
         if (waveAmt > 0.03f) {
             dotPaint.color = accentColor
-            dotPaint.alpha = (waveAmt.coerceIn(0f, 1f) * 210f).toInt()
-            canvas.drawCircle(width - UiKit.dpF(context, 4f), fingerY.coerceIn(paddingTop.toFloat(), (height - paddingBottom).toFloat()), UiKit.dpF(context, 2.2f), dotPaint)
+            dotPaint.alpha = (waveAmt.coerceIn(0f, 1f) * 220f).toInt()
+            val clampedDotY = fingerY.coerceIn(paddingTop.toFloat(), (height - paddingBottom).toFloat())
+            canvas.drawCircle(width - UiKit.dpF(context, 4f), clampedDotY, UiKit.dpF(context, 2.3f), dotPaint)
         }
+
+        val baseColorNow = MotionKit.lerpColor(restingColor, activeDimColor, waveAmt.coerceIn(0f, 1f))
 
         for (i in sections.indices) {
             val yCenter = paddingTop + step * i + step / 2f
@@ -124,16 +137,16 @@ class AlphabetScrubberView @JvmOverloads constructor(
             } else {
                 0f
             }
-            val lift = (gaussian * waveAmt).coerceIn(0f, 1.15f)
+            val lift = (gaussian * waveAmt).coerceIn(0f, 1.2f)
             val isSelected = i == activeIndex && isScrubbing
 
             val drawX = baseX - lift * maxWaveShiftPx
             letterPaint.textSize = baseTextPx + (maxTextPx - baseTextPx) * lift.coerceIn(0f, 1f)
-            letterPaint.typeface = if (lift > 0.45f || isSelected) boldTypeface else regularTypeface
+            letterPaint.typeface = if (lift > 0.42f || isSelected) boldTypeface else regularTypeface
             letterPaint.color = if (isSelected) {
                 accentColor
             } else {
-                MotionKit.lerpColor(mutedColor, accentColor, (lift * 0.85f).coerceIn(0f, 1f))
+                MotionKit.lerpColor(baseColorNow, accentColor, (lift * 0.90f).coerceIn(0f, 1f))
             }
 
             val baseline = yCenter - (letterPaint.descent() + letterPaint.ascent()) / 2f
