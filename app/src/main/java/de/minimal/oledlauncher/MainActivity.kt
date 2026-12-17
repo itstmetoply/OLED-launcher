@@ -683,39 +683,6 @@ class MainActivity : AppCompatActivity() {
                 false
             }
 
-            setOnScrollListener(object : AbsListView.OnScrollListener {
-                override fun onScrollStateChanged(view: AbsListView?, scrollState: Int) {
-                    if (scrollState == AbsListView.OnScrollListener.SCROLL_STATE_IDLE) {
-                        scrollSwaySpring.target = 0f
-                        startSwayLoop()
-                    }
-                }
-
-                override fun onScroll(
-                    view: AbsListView?,
-                    firstVisibleItem: Int,
-                    visibleItemCount: Int,
-                    totalItemCount: Int
-                ) {
-                    val firstChild = getChildAt(0)
-                    if (firstChild != null && prefs.curved3dEnabled) {
-                        val topNow = firstChild.top
-                        if (lastScrollFirstPos == firstVisibleItem) {
-                            val dy = (topNow - lastScrollChildTop).toFloat()
-                            if (abs(dy) > 0.5f) {
-                                scrollSwaySpring.velocity =
-                                    (scrollSwaySpring.velocity + dy * 1.6f).coerceIn(-120f, 120f)
-                                scrollSwaySpring.target = 0f
-                                startSwayLoop()
-                            }
-                        }
-                        lastScrollFirstPos = firstVisibleItem
-                        lastScrollChildTop = topNow
-                    }
-                    applyListTransforms()
-                }
-            })
-
             setOnItemClickListener { _, view, position, _ ->
                 when (val row = rows.getOrNull(position)) {
                     is ListRow.App -> {
@@ -738,6 +705,39 @@ class MainActivity : AppCompatActivity() {
                 true
             }
         }
+
+        listView.setOnScrollListener(object : AbsListView.OnScrollListener {
+            override fun onScrollStateChanged(view: AbsListView?, scrollState: Int) {
+                if (scrollState == AbsListView.OnScrollListener.SCROLL_STATE_IDLE) {
+                    scrollSwaySpring.target = 0f
+                    startSwayLoop()
+                }
+            }
+
+            override fun onScroll(
+                view: AbsListView?,
+                firstVisibleItem: Int,
+                visibleItemCount: Int,
+                totalItemCount: Int
+            ) {
+                val firstChild = listView.getChildAt(0)
+                if (firstChild != null && prefs.curved3dEnabled) {
+                    val topNow = firstChild.top
+                    if (lastScrollFirstPos == firstVisibleItem) {
+                        val dy = (topNow - lastScrollChildTop).toFloat()
+                        if (abs(dy) > 0.5f) {
+                            scrollSwaySpring.velocity =
+                                (scrollSwaySpring.velocity + dy * 1.6f).coerceIn(-120f, 120f)
+                            scrollSwaySpring.target = 0f
+                            startSwayLoop()
+                        }
+                    }
+                    lastScrollFirstPos = firstVisibleItem
+                    lastScrollChildTop = topNow
+                }
+                applyListTransforms()
+            }
+        })
 
         val topFade = View(this).apply {
             background = UiKit.fadeEdgeDrawable(topToBottom = true)
@@ -863,6 +863,7 @@ class MainActivity : AppCompatActivity() {
      *     zum Finger saugt und alles drumherum weich in die Tiefe verschwimmen lässt.
      */
     private fun applyListTransforms() {
+        if (!::listView.isInitialized || !::clockContainer.isInitialized) return
         val count = listView.childCount
         if (count == 0) {
             setClockDepthBlur(0f)
@@ -1059,31 +1060,37 @@ class MainActivity : AppCompatActivity() {
         val prev = rowBlurCache[view] ?: 0f
         if (prev == quantized) return
         rowBlurCache[view] = quantized
-        if (quantized <= 0f) {
-            view.setRenderEffect(null)
-        } else {
-            view.setRenderEffect(RenderEffect.createBlurEffect(quantized, quantized, Shader.TileMode.CLAMP))
+        try {
+            if (quantized <= 0f) {
+                view.setRenderEffect(null)
+            } else {
+                view.setRenderEffect(RenderEffect.createBlurEffect(quantized, quantized, Shader.TileMode.CLAMP))
+            }
+        } catch (_: Throwable) {
         }
     }
 
     private fun clearAllRowBlurs() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             for (v in rowBlurCache.keys) {
-                v.setRenderEffect(null)
+                try { v.setRenderEffect(null) } catch (_: Throwable) {}
             }
         }
         rowBlurCache.clear()
     }
 
     private fun setClockDepthBlur(radius: Float) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !::clockContainer.isInitialized) return
         val quantized = if (radius < 0.7f) 0f else ((radius * 2f).toInt() / 2f)
         if (quantized == clockBlurRadius) return
         clockBlurRadius = quantized
-        if (quantized <= 0f) {
-            clockContainer.setRenderEffect(null)
-        } else {
-            clockContainer.setRenderEffect(RenderEffect.createBlurEffect(quantized, quantized, Shader.TileMode.CLAMP))
+        try {
+            if (quantized <= 0f) {
+                clockContainer.setRenderEffect(null)
+            } else {
+                clockContainer.setRenderEffect(RenderEffect.createBlurEffect(quantized, quantized, Shader.TileMode.CLAMP))
+            }
+        } catch (_: Throwable) {
         }
     }
 
