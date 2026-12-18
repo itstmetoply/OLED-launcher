@@ -1,7 +1,6 @@
 package de.minimal.oledlauncher
 
 import android.animation.ValueAnimator
-import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -86,19 +85,6 @@ object MotionKit {
             next
         } catch (_: Exception) {
             null
-        }
-    }
-
-    @SuppressLint("WrongConstant", "PrivateApi")
-    fun expandNotifications(context: Context): Boolean {
-        return try {
-            val service = context.getSystemService("statusbar") ?: return false
-            val clazz = Class.forName("android.app.StatusBarManager")
-            val method = clazz.getMethod("expandNotificationsPanel")
-            method.invoke(service)
-            true
-        } catch (_: Exception) {
-            false
         }
     }
 

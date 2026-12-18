@@ -71,7 +71,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var metaTextView: TextView
     private lateinit var batteryBarView: BatteryBarView
     private lateinit var anchorTextView: TextView
-    private lateinit var notifContainer: LinearLayout
     private lateinit var iconsCol: LinearLayout
     private lateinit var searchIconView: LineIconView
     private lateinit var settingsIconView: LineIconView
@@ -95,7 +94,6 @@ class MainActivity : AppCompatActivity() {
 
     private var headerTapCount: Int = 0
     private var lastHeaderTapTime: Long = 0L
-    private val notifListener: () -> Unit = { updateNotificationSummary() }
 
     private var currentBatteryPct: Int = 100
     private var currentBatteryCharging: Boolean = false
@@ -187,9 +185,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         registerSystemReceivers()
-        OledNotificationService.addListener(notifListener)
         updateClockAndPalette(shiftPixels = false)
-        updateNotificationSummary()
         reloadApps()
         maybeAskDefaultLauncherOnce()
     }
@@ -223,11 +219,6 @@ class MainActivity : AppCompatActivity() {
         if (hasFocus && ::prefs.isInitialized) {
             UiKit.applyOledSystemBars(this, prefs.hideStatusBar, adjustNothing = true)
         }
-    }
-
-    override fun onPause() {
-        super.onPause()
-        OledNotificationService.removeListener(notifListener)
     }
 
     override fun onDestroy() {
@@ -492,11 +483,6 @@ class MainActivity : AppCompatActivity() {
             LauncherPrefs.ACTION_SEARCH -> {
                 if (searchContainer.visibility == View.VISIBLE) closeSearch() else openSearch()
             }
-            LauncherPrefs.ACTION_NOTIFICATIONS -> {
-                if (!MotionKit.expandNotifications(this)) {
-                    Toast.makeText(this, "Statusleiste per Wisch von oben öffnen", Toast.LENGTH_SHORT).show()
-                }
-            }
             else -> {
                 val target = allAppsIncludingHidden.firstOrNull { it.componentKey == actionKey }
                 if (target != null) {
@@ -605,16 +591,8 @@ class MainActivity : AppCompatActivity() {
         clockContainer.addView(dotClockView)
         clockContainer.addView(stackedClockView)
         clockContainer.addView(metaTextView)
-        notifContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            visibility = View.GONE
-            setPadding(dp(8), dp(8), dp(8), dp(2))
-        }
-
         clockContainer.addView(batteryBarView)
         clockContainer.addView(anchorTextView)
-        clockContainer.addView(notifContainer)
 
         iconsCol = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1320,228 +1298,6 @@ class MainActivity : AppCompatActivity() {
                     .start()
             }
         }
-    }
-
-    private fun updateNotificationSummary() {
-        if (!::notifContainer.isInitialized) return
-        notifContainer.removeAllViews()
-
-        if (!prefs.notifEnabled || !OledNotificationService.isAccessEnabled(this)) {
-            notifContainer.visibility = View.GONE
-            return
-        }
-
-        val focusMode = prefs.isFocusEffective()
-        val visible = OledNotificationService.getActiveNotifications()
-            .filter { prefs.shouldShowNotification(it, focusMode) }
-
-        if (visible.isEmpty()) {
-            notifContainer.visibility = View.GONE
-            return
-        }
-
-        notifContainer.visibility = View.VISIBLE
-
-        if (prefs.notifShowPreview) {
-            val previewItems = visible.take(2)
-            for (item in previewItems) {
-                val snippet = buildString {
-                    append(item.appLabel)
-                    val body = when {
-                        item.title.isNotEmpty() && item.text.isNotEmpty() -> "${item.title}: ${item.text}"
-                        item.title.isNotEmpty() -> item.title
-                        else -> item.text
-                    }
-                    if (body.isNotEmpty()) {
-                        append(" · ")
-                        append(body)
-                    }
-                }
-                notifContainer.addView(TextView(this).apply {
-                    text = snippet
-                    setTextColor(palette.anchorText)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                    typeface = UiKit.typefaceFor(this@MainActivity, 0, bold = false)
-                    isSingleLine = true
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                    maxWidth = dp(290)
-                    gravity = Gravity.CENTER_HORIZONTAL
-                    setPadding(dp(8), dp(3), dp(8), dp(3))
-                    setOnClickListener { showNotificationDetailSheet(item.packageName) }
-                })
-            }
-            if (visible.size > 2) {
-                notifContainer.addView(TextView(this).apply {
-                    text = "+${visible.size - 2} weitere"
-                    setTextColor(palette.metaText)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-                    typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
-                    letterSpacing = 0.08f
-                    setPadding(dp(6), dp(2), dp(6), dp(2))
-                    setOnClickListener { showNotificationDetailSheet(null) }
-                })
-            }
-        } else {
-            // Kompakte AOD-Chips: App-Name + Anzahl (antippen zeigt einzelne Benachrichtigungen)
-            val grouped = linkedMapOf<String, MutableList<NotifItem>>()
-            for (item in visible) {
-                grouped.getOrPut(item.packageName) { mutableListOf() }.add(item)
-            }
-            val chipRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-            }
-            val entries = grouped.entries.take(3)
-            entries.forEachIndexed { idx, (pkg, items) ->
-                val appName = items.first().appLabel
-                val labelText = if (items.size > 1) "$appName ${items.size}" else appName
-                chipRow.addView(TextView(this).apply {
-                    text = labelText
-                    setTextColor(palette.anchorText)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-                    typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
-                    letterSpacing = 0.06f
-                    setPadding(dp(6), dp(4), dp(6), dp(4))
-                    setOnClickListener { showNotificationDetailSheet(pkg) }
-                })
-                if (idx < entries.lastIndex) {
-                    chipRow.addView(TextView(this).apply {
-                        text = "·"
-                        setTextColor(palette.metaText)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-                    })
-                }
-            }
-            if (grouped.size > 3) {
-                chipRow.addView(TextView(this).apply {
-                    text = " +${grouped.size - 3}"
-                    setTextColor(palette.metaText)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-                    typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
-                    setPadding(dp(4), dp(4), dp(4), dp(4))
-                    setOnClickListener { showNotificationDetailSheet(null) }
-                })
-            }
-            notifContainer.addView(chipRow)
-        }
-    }
-
-    private fun showNotificationDetailSheet(filterPackage: String?) {
-        val focusMode = prefs.isFocusEffective()
-        val items = OledNotificationService.getActiveNotifications()
-            .filter { prefs.shouldShowNotification(it, focusMode) }
-            .filter { filterPackage == null || it.packageName == filterPackage }
-
-        if (items.isEmpty()) {
-            Toast.makeText(this, "Keine aktiven Benachrichtigungen", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        var dialogRef: Dialog? = null
-        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-
-        val headerTitle = if (filterPackage != null) items.first().appLabel else "Benachrichtigungen (${items.size})"
-        content.addView(TextView(this).apply {
-            text = headerTitle
-            setTextColor(UiKit.TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
-            typeface = UiKit.typefaceFor(this@MainActivity, prefs.fontStyle, bold = true)
-            setPadding(0, 0, 0, dp(10))
-        })
-
-        val scroll = android.widget.ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        }
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
-
-        for (item in items) {
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                background = UiKit.cardDrawable(this@MainActivity, 14f, UiKit.SURFACE_ELEVATED, UiKit.BORDER_SUBTLE)
-                setPadding(dp(14), dp(12), dp(14), dp(12))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(8) }
-            }
-
-            val topRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            topRow.addView(TextView(this).apply {
-                text = if (filterPackage == null) "${item.appLabel} · ${item.title}".trim(' ', '·') else item.title.ifEmpty { item.appLabel }
-                setTextColor(UiKit.TEXT_PRIMARY)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-                typeface = UiKit.typefaceFor(this@MainActivity, 0, bold = true)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            topRow.addView(TextView(this).apply {
-                text = timeFmt.format(Date(item.postTime))
-                setTextColor(UiKit.TEXT_MUTED)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-                typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
-            })
-            card.addView(topRow)
-
-            if (item.text.isNotEmpty()) {
-                card.addView(TextView(this).apply {
-                    text = item.text
-                    setTextColor(UiKit.TEXT_SECONDARY)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                    maxLines = 4
-                    setPadding(0, dp(4), 0, dp(8))
-                })
-            }
-
-            val btnRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.END
-            }
-            btnRow.addView(TextView(this).apply {
-                text = "Löschen"
-                setTextColor(UiKit.TEXT_MUTED)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
-                setPadding(dp(10), dp(6), dp(10), dp(6))
-                setOnClickListener {
-                    OledNotificationService.dismiss(item.key)
-                    dialogRef?.dismiss()
-                    mainHandler.postDelayed({ updateNotificationSummary() }, 180L)
-                }
-            })
-            btnRow.addView(TextView(this).apply {
-                text = "Öffnen"
-                setTextColor(palette.accent)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                typeface = UiKit.monoTypeface(this@MainActivity, bold = true)
-                setPadding(dp(12), dp(6), dp(4), dp(6))
-                setOnClickListener {
-                    dialogRef?.dismiss()
-                    try {
-                        if (item.contentIntent != null) {
-                            item.contentIntent.send()
-                        } else {
-                            val launch = packageManager.getLaunchIntentForPackage(item.packageName)
-                            if (launch != null) startActivity(launch)
-                        }
-                    } catch (_: Exception) {
-                        val launch = packageManager.getLaunchIntentForPackage(item.packageName)
-                        if (launch != null) startActivity(launch)
-                    }
-                }
-            })
-            card.addView(btnRow)
-            list.addView(card)
-        }
-
-        scroll.addView(list)
-        content.addView(scroll)
-        dialogRef = UiKit.showBottomSheet(this, content, mainColumn, isEffectiveBlur())
     }
 
     private fun showAnchorSheet() {

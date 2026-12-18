@@ -5,7 +5,6 @@ import android.app.role.RoleManager
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -30,11 +29,10 @@ import androidx.core.view.WindowInsetsCompat
 class SettingsActivity : AppCompatActivity() {
 
     private enum class Page(val title: String, val subtitle: String) {
-        HUB("Einstellungen", "OLED LAUNCHER · V5.5"),
+        HUB("Einstellungen", "OLED LAUNCHER · V5.6 CLEAN"),
         AOD("Always-On & Uhr", "UHR · LICHTSTÄRKE · 3D-TROMMEL"),
         DESIGN("Design & Typografie", "FARBEN · SCHRIFT · EFFEKTE"),
         CONTROL("Bedienung & Linkshänder", "EINHAND · MAGNET · GESTEN"),
-        NOTIF("Benachrichtigungen", "AOD-ÜBERSICHT · FILTER"),
         MODES("Modi & Achtsamkeit", "NACHT · FOKUS · BREMSE"),
         SYSTEM("Apps & System", "VERSTECKTE APPS · BACKUP")
     }
@@ -67,8 +65,6 @@ class SettingsActivity : AppCompatActivity() {
     private var swipeLeftSubtitle: TextView? = null
     private var swipeRightSubtitle: TextView? = null
     private var clockDoubleTapSubtitle: TextView? = null
-    private var notifStatusTitle: TextView? = null
-    private var notifStatusSubtitle: TextView? = null
 
     private val accentSwitches = mutableListOf<OledSwitchView>()
     private val accentSliders = mutableListOf<SeekBar>()
@@ -133,7 +129,7 @@ class SettingsActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (::pageContent.isInitialized) {
-            if (currentPage == Page.HUB || currentPage == Page.NOTIF) {
+            if (currentPage == Page.HUB) {
                 renderPage(currentPage, animate = false)
             } else {
                 refreshDynamicUi()
@@ -243,8 +239,6 @@ class SettingsActivity : AppCompatActivity() {
         swipeLeftSubtitle = null
         swipeRightSubtitle = null
         clockDoubleTapSubtitle = null
-        notifStatusTitle = null
-        notifStatusSubtitle = null
         accentSwitches.clear()
         accentSliders.clear()
         swatchViews.clear()
@@ -266,7 +260,6 @@ class SettingsActivity : AppCompatActivity() {
             Page.AOD -> buildAodPage(pageContent)
             Page.DESIGN -> buildDesignPage(pageContent)
             Page.CONTROL -> buildControlPage(pageContent)
-            Page.NOTIF -> buildNotifPage(pageContent)
             Page.MODES -> buildModesPage(pageContent)
             Page.SYSTEM -> buildSystemPage(pageContent)
         }
@@ -357,17 +350,6 @@ class SettingsActivity : AppCompatActivity() {
         val ctrlSummary = "$handStr · Top 8 ${if (prefs.useDynamicFavorites) "An" else "Aus"} · Gesten & Suche"
         catCard.addView(createCategoryRow(IconType.HAND, "Bedienung & Gesten", ctrlSummary) {
             renderPage(Page.CONTROL, animate = true)
-        })
-        catCard.addView(createInnerDivider())
-
-        val notifSummary = when {
-            !OledNotificationService.isServiceDeclared(this) -> "Manifest fehlt – antippen zum Prüfen"
-            !OledNotificationService.isAccessEnabled(this) -> "Zugriff noch nicht freigegeben"
-            prefs.notifEnabled -> "Aktiv · ${if (prefs.notifShowPreview) "Textvorschau" else "Kompakte Chips"}"
-            else -> "Deaktiviert"
-        }
-        catCard.addView(createCategoryRow(IconType.BELL, "Benachrichtigungen", notifSummary) {
-            renderPage(Page.NOTIF, animate = true)
         })
         catCard.addView(createInnerDivider())
 
@@ -709,125 +691,6 @@ class SettingsActivity : AppCompatActivity() {
         container.addView(gestCard)
     }
 
-    private fun buildNotifPage(container: LinearLayout) {
-        container.addView(createSectionLabel("EINRICHTUNG & BERECHTIGUNG"))
-        val setupCard = createCard()
-
-        val (statusRow, statusSub, statusTitle) = createActionRowWithTitle(
-            "Status",
-            ""
-        ) {
-            try {
-                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-            } catch (_: Exception) {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
-            }
-        }
-        notifStatusTitle = statusTitle
-        notifStatusSubtitle = statusSub
-        setupCard.addView(statusRow)
-        setupCard.addView(createInnerDivider())
-
-        val (appInfoRow, _) = createActionRow(
-            "Schritt 1: App-Info öffnen (Sideload freigeben)",
-            "Auf HyperOS/Android 13+ hier einmalig „Eingeschränkte Einstellungen zulassen“ aktivieren."
-        ) {
-            try {
-                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-            } catch (_: Exception) {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
-            }
-        }
-        setupCard.addView(appInfoRow)
-        setupCard.addView(createInnerDivider())
-
-        val (listenerRow, _) = createActionRow(
-            "Schritt 2: Benachrichtigungszugriff öffnen",
-            "Springt direkt in die Systemliste („Benachrichtigungen lesen…“) – dort OLED Launcher aktivieren."
-        ) {
-            try {
-                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-            } catch (_: Exception) {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
-            }
-        }
-        setupCard.addView(listenerRow)
-        container.addView(setupCard)
-
-        container.addView(createSectionLabel("DARSTELLUNG & FILTER"))
-        val filterCard = createCard()
-
-        filterCard.addView(
-            createToggleRow(
-                "Übersicht unter der Uhr anzeigen",
-                "Zeigt aktive Benachrichtigungen dezent unter Datum & Akku (Tippen öffnet Einzelansicht).",
-                prefs.notifEnabled
-            ) { prefs.notifEnabled = it }
-        )
-        filterCard.addView(createInnerDivider())
-
-        filterCard.addView(
-            createToggleRow(
-                "1-Zeilen-Textvorschau statt Chips",
-                "Aus = kompakte Chips (WhatsApp 2), An = kurze Nachrichtenvorschau direkt unter der Uhr.",
-                prefs.notifShowPreview
-            ) { prefs.notifShowPreview = it }
-        )
-        filterCard.addView(createInnerDivider())
-
-        filterCard.addView(
-            createToggleRow(
-                "Messenger & Anrufe",
-                "WhatsApp, Signal, Telegram, SMS, Discord und verpasste Anrufe.",
-                prefs.notifCatMessenger
-            ) { prefs.notifCatMessenger = it }
-        )
-        filterCard.addView(createInnerDivider())
-
-        filterCard.addView(
-            createToggleRow(
-                "Social Media",
-                "Instagram, TikTok, Reddit, Snapchat, Facebook, X und YouTube.",
-                prefs.notifCatSocial
-            ) { prefs.notifCatSocial = it }
-        )
-        filterCard.addView(createInnerDivider())
-
-        filterCard.addView(
-            createToggleRow(
-                "E-Mail & Termine",
-                "Gmail, Outlook, Mail-Apps und Kalender-Erinnerungen.",
-                prefs.notifCatMail
-            ) { prefs.notifCatMail = it }
-        )
-        filterCard.addView(createInnerDivider())
-
-        filterCard.addView(
-            createToggleRow(
-                "Sonstige Apps",
-                "Banking, Pakete, News und alle weiteren Apps.",
-                prefs.notifCatOther
-            ) { prefs.notifCatOther = it }
-        )
-        filterCard.addView(createInnerDivider())
-
-        filterCard.addView(
-            createToggleRow(
-                "Im Fokus-Modus nur Messenger & Termine",
-                "Blendet Social Media und sonstige Benachrichtigungen im Fokus-Modus aus.",
-                prefs.notifFocusFilter
-            ) { prefs.notifFocusFilter = it }
-        )
-        filterCard.addView(createInnerDivider())
-
-        val (appsRow, _) = createActionRow(
-            "Einzelne Apps erlauben / stummschalten",
-            "Setzt pro App gezielt AUTO, IMMER oder STUMM."
-        ) { showAppNotifRulesSheet() }
-        filterCard.addView(appsRow)
-        container.addView(filterCard)
-    }
-
     private fun buildModesPage(container: LinearLayout) {
         container.addView(createSectionLabel("NACHT, AKKU & ANKER"))
         val modeCard = createCard()
@@ -1096,25 +959,6 @@ class SettingsActivity : AppCompatActivity() {
             swipeLeftSubtitle?.text = resolveActionName(prefs.swipeLeftAction)
             swipeRightSubtitle?.text = resolveActionName(prefs.swipeRightAction)
             clockDoubleTapSubtitle?.text = resolveActionName(prefs.clockDoubleTapAction)
-        }
-
-        if (notifStatusTitle != null && notifStatusSubtitle != null) {
-            val declared = OledNotificationService.isServiceDeclared(this)
-            val enabled = OledNotificationService.isAccessEnabled(this)
-            when {
-                !declared -> {
-                    notifStatusTitle?.text = "Dienst fehlt im Manifest"
-                    notifStatusSubtitle?.text = "AndroidManifest.xml wurde noch nicht in app/src/main/ aktualisiert – bitte ersetzen und APK neu bauen."
-                }
-                enabled -> {
-                    notifStatusTitle?.text = "Benachrichtigungszugriff aktiv"
-                    notifStatusSubtitle?.text = "Benachrichtigungen werden lokal in Echtzeit unter der Uhr angezeigt."
-                }
-                else -> {
-                    notifStatusTitle?.text = "Bereit – Zugriff noch deaktiviert"
-                    notifStatusSubtitle?.text = "Dienst erkannt! Erst Schritt 1 (App-Info → Eingeschränkte Einstellungen zulassen), dann Schritt 2 antippen."
-                }
-            }
         }
 
         hiddenAppsTitle?.text = "Dauerhaft ausgeblendete Apps (${prefs.getHiddenApps().size})"
@@ -1506,76 +1350,6 @@ class SettingsActivity : AppCompatActivity() {
         scroll.addView(list)
         content.addView(scroll)
         dialogRef = UiKit.showBottomSheet(this, content, scrollView, prefs.blurEnabled)
-    }
-
-    private fun showAppNotifRulesSheet() {
-        val apps = repository.loadAllApps(includeHidden = true)
-        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        content.addView(TextView(this).apply {
-            text = "Benachrichtigungen pro App"
-            setTextColor(UiKit.TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-            typeface = UiKit.typefaceFor(this@SettingsActivity, 0, bold = true)
-            setPadding(0, 0, 0, dp(4))
-        })
-        content.addView(TextView(this).apply {
-            text = "Antippen wechselt: AUTO → IMMER → STUMM"
-            setTextColor(UiKit.TEXT_SECONDARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            setPadding(0, 0, 0, dp(12))
-        })
-
-        val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(380))
-        }
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-
-        for (app in apps) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = UiKit.rippleSelectable(this@SettingsActivity, 10f)
-                setPadding(dp(10), dp(11), dp(10), dp(11))
-            }
-            val nameTv = TextView(this).apply {
-                text = app.label
-                setTextColor(UiKit.TEXT_PRIMARY)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            val badgeTv = TextView(this).apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                typeface = UiKit.monoTypeface(this@SettingsActivity, bold = true)
-            }
-            fun updateBadge(rule: Int) {
-                when (rule) {
-                    1 -> {
-                        badgeTv.text = "IMMER"
-                        badgeTv.setTextColor(prefs.accentColor)
-                    }
-                    2 -> {
-                        badgeTv.text = "STUMM"
-                        badgeTv.setTextColor(UiKit.DANGER)
-                    }
-                    else -> {
-                        badgeTv.text = "AUTO"
-                        badgeTv.setTextColor(UiKit.TEXT_MUTED)
-                    }
-                }
-            }
-            updateBadge(prefs.getAppNotifRule(app.packageName))
-            row.setOnClickListener {
-                val next = prefs.cycleAppNotifRule(app.packageName)
-                updateBadge(next)
-            }
-            row.addView(nameTv)
-            row.addView(badgeTv)
-            list.addView(row)
-        }
-
-        scroll.addView(list)
-        content.addView(scroll)
-        UiKit.showBottomSheet(this, content, scrollView, prefs.blurEnabled)
     }
 
     private fun requestDefaultLauncher() {

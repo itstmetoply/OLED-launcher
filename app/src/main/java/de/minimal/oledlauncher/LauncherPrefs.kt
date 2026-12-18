@@ -140,80 +140,6 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getString(KEY_CLOCK_DOUBLE_TAP, ACTION_CYCLE_MODE)
         set(value) = prefs.edit().putString(KEY_CLOCK_DOUBLE_TAP, value).apply()
 
-
-    // --- Benachrichtigungen (AOD) ---
-    var notifEnabled: Boolean
-        get() = prefs.getBoolean(KEY_NOTIF_ENABLED, true)
-        set(value) = prefs.edit().putBoolean(KEY_NOTIF_ENABLED, value).apply()
-
-    var notifShowPreview: Boolean
-        get() = prefs.getBoolean(KEY_NOTIF_PREVIEW, false)
-        set(value) = prefs.edit().putBoolean(KEY_NOTIF_PREVIEW, value).apply()
-
-    var notifCatMessenger: Boolean
-        get() = prefs.getBoolean(KEY_NOTIF_CAT_MESSENGER, true)
-        set(value) = prefs.edit().putBoolean(KEY_NOTIF_CAT_MESSENGER, value).apply()
-
-    var notifCatSocial: Boolean
-        get() = prefs.getBoolean(KEY_NOTIF_CAT_SOCIAL, true)
-        set(value) = prefs.edit().putBoolean(KEY_NOTIF_CAT_SOCIAL, value).apply()
-
-    var notifCatMail: Boolean
-        get() = prefs.getBoolean(KEY_NOTIF_CAT_MAIL, true)
-        set(value) = prefs.edit().putBoolean(KEY_NOTIF_CAT_MAIL, value).apply()
-
-    var notifCatOther: Boolean
-        get() = prefs.getBoolean(KEY_NOTIF_CAT_OTHER, false)
-        set(value) = prefs.edit().putBoolean(KEY_NOTIF_CAT_OTHER, value).apply()
-
-    var notifFocusFilter: Boolean
-        get() = prefs.getBoolean(KEY_NOTIF_FOCUS_FILTER, true)
-        set(value) = prefs.edit().putBoolean(KEY_NOTIF_FOCUS_FILTER, value).apply()
-
-    fun getNotifAllowedApps(): Set<String> =
-        prefs.getStringSet(KEY_NOTIF_ALLOWED, emptySet())?.toSet() ?: emptySet()
-
-    fun getNotifMutedApps(): Set<String> =
-        prefs.getStringSet(KEY_NOTIF_MUTED, emptySet())?.toSet() ?: emptySet()
-
-    // 0 = Standard (Kategorie), 1 = Immer zeigen, 2 = Stumm
-    fun getAppNotifRule(packageName: String): Int = when {
-        getNotifAllowedApps().contains(packageName) -> 1
-        getNotifMutedApps().contains(packageName) -> 2
-        else -> 0
-    }
-
-    fun cycleAppNotifRule(packageName: String): Int {
-        val next = (getAppNotifRule(packageName) + 1) % 3
-        val allowed = getNotifAllowedApps().toMutableSet()
-        val muted = getNotifMutedApps().toMutableSet()
-        allowed.remove(packageName)
-        muted.remove(packageName)
-        if (next == 1) allowed.add(packageName)
-        if (next == 2) muted.add(packageName)
-        prefs.edit()
-            .putStringSet(KEY_NOTIF_ALLOWED, allowed)
-            .putStringSet(KEY_NOTIF_MUTED, muted)
-            .apply()
-        return next
-    }
-
-    fun shouldShowNotification(item: NotifItem, focusMode: Boolean): Boolean {
-        if (!notifEnabled) return false
-        val rule = getAppNotifRule(item.packageName)
-        if (rule == 2) return false
-        if (rule == 1) return true
-        if (focusMode && notifFocusFilter) {
-            return item.category == NotifCategory.MESSENGER || item.category == NotifCategory.MAIL_CALENDAR
-        }
-        return when (item.category) {
-            NotifCategory.MESSENGER -> notifCatMessenger
-            NotifCategory.SOCIAL -> notifCatSocial
-            NotifCategory.MAIL_CALENDAR -> notifCatMail
-            NotifCategory.OTHER -> notifCatOther
-        }
-    }
-
     var askedDefaultLauncher: Boolean
         get() = prefs.getBoolean(KEY_ASKED_DEFAULT, false)
         set(value) = prefs.edit().putBoolean(KEY_ASKED_DEFAULT, value).apply()
@@ -519,13 +445,11 @@ class LauncherPrefs(context: Context) {
         const val ACTION_FLASHLIGHT = "__action_flashlight__"
         const val ACTION_CYCLE_MODE = "__action_cycle_mode__"
         const val ACTION_SEARCH = "__action_search__"
-        const val ACTION_NOTIFICATIONS = "__action_notifications__"
 
         val BUILTIN_ACTIONS: List<Pair<String, String>> = listOf(
             ACTION_FLASHLIGHT to "Aktion: Taschenlampe an/aus",
             ACTION_CYCLE_MODE to "Aktion: Modus wechseln (Alltag / Fokus / Nacht)",
-            ACTION_SEARCH to "Aktion: App-Suche öffnen",
-            ACTION_NOTIFICATIONS to "Aktion: Benachrichtigungen öffnen"
+            ACTION_SEARCH to "Aktion: App-Suche öffnen"
         )
 
         fun actionLabel(key: String?): String? =
@@ -569,14 +493,5 @@ class LauncherPrefs(context: Context) {
         private const val KEY_PAUSED_APPS = "paused_apps"
         private const val KEY_RENAME_PREFIX = "rename_"
         private const val KEY_USAGE_PREFIX = "usage_"
-        private const val KEY_NOTIF_ENABLED = "notif_enabled"
-        private const val KEY_NOTIF_PREVIEW = "notif_preview"
-        private const val KEY_NOTIF_CAT_MESSENGER = "notif_cat_messenger"
-        private const val KEY_NOTIF_CAT_SOCIAL = "notif_cat_social"
-        private const val KEY_NOTIF_CAT_MAIL = "notif_cat_mail"
-        private const val KEY_NOTIF_CAT_OTHER = "notif_cat_other"
-        private const val KEY_NOTIF_FOCUS_FILTER = "notif_focus_filter"
-        private const val KEY_NOTIF_ALLOWED = "notif_allowed_apps"
-        private const val KEY_NOTIF_MUTED = "notif_muted_apps"
     }
 }
