@@ -42,10 +42,11 @@
             </intent-filter>
         </service>
 
+
         <service
-            android:name="de.minimal.oledlauncher.OledDreamService"
+            android:name=".OledDreamService"
             android:exported="true"
-            android:label="OLED Launcher"
+            android:label="OLED Launcher Uhr"
             android:permission="android.permission.BIND_DREAM_SERVICE">
             <intent-filter>
                 <action android:name="android.service.dreams.DreamService" />
