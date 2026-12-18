@@ -11,8 +11,8 @@ android {
         applicationId = "de.minimal.oledlauncher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 61
-        versionName = "6.0"
+        versionCode = 62
+        versionName = "6.1"
     }
 
     buildTypes {
