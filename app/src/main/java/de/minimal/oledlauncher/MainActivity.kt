@@ -33,8 +33,8 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.Window
 import android.view.WindowManager
+import android.view.Window
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -70,10 +70,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var mainColumn: LinearLayout
     private lateinit var topFrame: FrameLayout
     private lateinit var clockContainer: LinearLayout
-    private lateinit var contentArea: FrameLayout
-    private lateinit var keepAwakeButton: View
-    private lateinit var keepAwakeIconView: LineIconView
-    private lateinit var pureAodHintView: TextView
     private lateinit var timeTextView: TextView
     private lateinit var dotClockView: DotClockView
     private lateinit var stackedClockView: StackedClockView
@@ -85,7 +81,20 @@ class MainActivity : AppCompatActivity() {
     private lateinit var searchIconView: LineIconView
     private lateinit var settingsIconView: LineIconView
     private lateinit var letterLoupeView: LetterLoupeView
-    private lateinit var magnetLockBar: View
+    private lateinit var launcherLayer: FrameLayout
+    private lateinit var focusDeckView: LinearLayout
+    private lateinit var deckTimerDisplay: TextView
+    private lateinit var deckTimerControls: LinearLayout
+    private lateinit var deckTimerPauseBtn: TextView
+    private lateinit var deckNoteInput: EditText
+    private lateinit var deckNoteClearBtn: TextView
+    private lateinit var deckAppsGrid: LinearLayout
+    private lateinit var deckFlashBtn: LinearLayout
+    private lateinit var deckFlashLabel: TextView
+    private lateinit var deckFlashIcon: LineIconView
+    private lateinit var deckWakeIcon: LineIconView
+    private lateinit var deckHeaderHint: TextView
+    private val deckTimerChips = mutableListOf<Pair<Int, TextView>>()
     private lateinit var searchContainer: LinearLayout
     private lateinit var searchInput: EditText
     private lateinit var listView: ListView
@@ -109,6 +118,28 @@ class MainActivity : AppCompatActivity() {
 
     private var headerTapCount: Int = 0
     private var lastHeaderTapTime: Long = 0L
+
+    // Fokus- & Utility-Deck + 3-Phasen-Header-Swipe
+    private var focusDeckOpen: Boolean = false
+    private var stayAwakeActive: Boolean = false
+    private var headerSwipeTracking: Boolean = false
+    private var headerSwipeDownX: Float = 0f
+    private var headerSwipeDownY: Float = 0f
+    private var headerSwipeSnapped: Boolean = false
+    private var headerSwipeConsumed: Boolean = false
+    private var suppressNoteWatcher: Boolean = false
+    private var timerLoopRunning: Boolean = false
+    private val timerTickRunnable = object : Runnable {
+        override fun run() {
+            if (!timerLoopRunning || isFinishing || isDestroyed) return
+            updateTimerUi(fromTick = true)
+            if (isTimerRunningNow()) {
+                mainHandler.postDelayed(this, 500L)
+            } else {
+                timerLoopRunning = false
+            }
+        }
+    }
     private val notifListener: () -> Unit = { updateNotificationSummary() }
     private var activeNotifPackages: Set<String> = emptySet()
     private var lastNavBarBottomPx: Int = 0
@@ -117,13 +148,6 @@ class MainActivity : AppCompatActivity() {
     private var currentBatteryPct: Int = 100
     private var currentBatteryCharging: Boolean = false
     private var pixelShiftStep: Int = 0
-    private var pixelShiftX: Float = 0f
-    private var pixelShiftY: Float = 0f
-    private var isPureAodActive: Boolean = false
-    private var keepScreenOnActive: Boolean = false
-    private val pureAodSpring = SpringValue(0f, stiffness = 190f, dampingRatio = 0.85f)
-    private var pureAodLoopRunning: Boolean = false
-    private var lastPureAodNanos: Long = 0L
     private var palette: LauncherPalette = LauncherPalette(
         Color.WHITE, Color.LTGRAY, Color.WHITE, Color.GRAY, Color.GRAY,
         Color.WHITE, Color.DKGRAY, Color.GRAY, Color.GRAY, Color.DKGRAY,
@@ -176,22 +200,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private val pureAodFrameCallback = object : Choreographer.FrameCallback {
-        override fun doFrame(frameTimeNanos: Long) {
-            val dt = if (lastPureAodNanos == 0L) 0.008f else (frameTimeNanos - lastPureAodNanos) / 1_000_000_000f
-            lastPureAodNanos = frameTimeNanos
-            val active = pureAodSpring.step(dt)
-            applyPureAodTransform()
-            if (active) {
-                Choreographer.getInstance().postFrameCallback(this)
-            } else {
-                pureAodLoopRunning = false
-                lastPureAodNanos = 0L
-                applyPureAodTransform()
-            }
-        }
-    }
-
     private val roleLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
 
@@ -223,8 +231,8 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
-                    isPureAodActive -> setPureAodMode(false, animate = true)
                     searchContainer.visibility == View.VISIBLE -> closeSearch()
+                    focusDeckOpen -> setFocusDeckOpen(false, animate = true)
                     isEffectiveZen() && zenDrawerOpen -> closeZenDrawer()
                 }
             }
@@ -235,9 +243,6 @@ class MainActivity : AppCompatActivity() {
         updateClockAndPalette(shiftPixels = false)
         updateNotificationSummary()
         reloadApps()
-        applyKeepScreenOnState()
-        applyPureAodWindowSettings(dimAndThrottle = isPureAodActive)
-        applyPureAodTransform()
         maybeAskDefaultLauncherOnce()
     }
 
@@ -259,13 +264,17 @@ class MainActivity : AppCompatActivity() {
         scrubberView.resetGesture()
         letterLoupeView.alpha = 0f
         letterLoupeView.visibility = View.GONE
-        hideMagnetLockBar()
         syncImeAndScrubberVisibility()
 
         OledNotificationService.addListener(notifListener)
         OledNotificationService.forceRefresh(this)
+        scrubberView.setDeadzoneDp(prefs.swipeDeadzoneDp)
         updateClockAndPalette(shiftPixels = false)
         updateNotificationSummary()
+        syncDeckNoteFromPrefs()
+        updateTimerUi(fromTick = false)
+        ensureTimerLoopIfNeeded()
+        updateFlashlightButtonStyle()
         reloadApps()
 
         mainColumn.alpha = 0.90f
@@ -285,23 +294,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        if (isPureAodActive) {
-            setPureAodMode(false, animate = true)
-        }
-    }
-
     override fun onPause() {
         super.onPause()
         OledNotificationService.removeListener(notifListener)
-        applyPureAodWindowSettings(dimAndThrottle = false)
         if (::scrubberView.isInitialized) scrubberView.resetGesture()
         if (::letterLoupeView.isInitialized) {
             letterLoupeView.alpha = 0f
             letterLoupeView.visibility = View.GONE
         }
-        hideMagnetLockBar()
         activeWaveAmt = 0f
         activeMagnetAmt = 0f
         activeProximity = 0f
@@ -310,14 +310,17 @@ class MainActivity : AppCompatActivity() {
         clearAllRowBlurs()
         setClockDepthBlur(0f)
         if (::mainColumn.isInitialized) MotionKit.clearBlur(mainColumn)
+        timerLoopRunning = false
+        mainHandler.removeCallbacks(timerTickRunnable)
+        setStayAwake(false)
     }
 
     override fun onDestroy() {
         super.onDestroy()
         swayLoopRunning = false
-        pureAodLoopRunning = false
+        timerLoopRunning = false
+        mainHandler.removeCallbacks(timerTickRunnable)
         Choreographer.getInstance().removeFrameCallback(swayFrameCallback)
-        Choreographer.getInstance().removeFrameCallback(pureAodFrameCallback)
         try { unregisterReceiver(timeReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(packageReceiver) } catch (_: Exception) {}
         executor.shutdownNow()
@@ -379,6 +382,10 @@ class MainActivity : AppCompatActivity() {
             batteryBarView.updateBattery(currentBatteryPct, currentBatteryCharging)
             parts.add(if (currentBatteryCharging) "⚡$currentBatteryPct%" else "$currentBatteryPct%")
         }
+        val remTimerMs = getRemainingTimerMs()
+        if (remTimerMs > 0L) {
+            parts.add(formatDurationMmSs(remTimerMs))
+        }
         when {
             isEco -> parts.add("ECO")
             prefs.isFocusEffective() -> parts.add("FOKUS")
@@ -386,23 +393,21 @@ class MainActivity : AppCompatActivity() {
         }
         metaTextView.text = parts.joinToString("  ·  ")
 
+        // Akku-Schutz für Wachhalten: unter 15% ohne Ladekabel automatisch aus
+        if (stayAwakeActive && currentBatteryPct <= 15 && !currentBatteryCharging) {
+            setStayAwake(false)
+        }
+
+        val deckClockOffsetY = if (focusDeckOpen) dp(10).toFloat() else 0f
         if (shiftPixels && prefs.pixelShiftEnabled) {
             pixelShiftStep = (pixelShiftStep + 1) % 8
             val angle = pixelShiftStep * (PI / 4.0)
-            val radius = UiKit.dpF(this, if (isPureAodActive) 3.0f else 2.2f)
-            pixelShiftX = (cos(angle) * radius).toFloat()
-            pixelShiftY = (sin(angle) * radius).toFloat()
+            val radius = UiKit.dpF(this, 2.2f)
+            clockContainer.translationX = (cos(angle) * radius).toFloat()
+            clockContainer.translationY = deckClockOffsetY + (sin(angle) * radius).toFloat()
         } else if (!prefs.pixelShiftEnabled) {
-            pixelShiftX = 0f
-            pixelShiftY = 0f
-        }
-        applyPureAodTransform()
-
-        // Akku-Schutz: Unter 15 % (ohne Ladekabel) automatisches Wachhalten sicherheitshalber beenden
-        if (keepScreenOnActive && currentBatteryPct in 1..15 && !currentBatteryCharging) {
-            keepScreenOnActive = false
-            applyKeepScreenOnState()
-            Toast.makeText(this, "Akku ≤ 15 % · Wachhalten deaktiviert", Toast.LENGTH_SHORT).show()
+            clockContainer.translationX = 0f
+            clockContainer.translationY = deckClockOffsetY
         }
         updateNotificationSummary()
     }
@@ -428,21 +433,9 @@ class MainActivity : AppCompatActivity() {
             iconsCol.layoutParams = iconsLp
         }
 
-        if (::keepAwakeButton.isInitialized) {
-            val awakeLp = keepAwakeButton.layoutParams as FrameLayout.LayoutParams
-            val targetAwakeGrav = Gravity.TOP or (if (leftHanded) Gravity.END else Gravity.START)
-            if (awakeLp.gravity != targetAwakeGrav) {
-                awakeLp.gravity = targetAwakeGrav
-                keepAwakeButton.layoutParams = awakeLp
-            }
-            keepAwakeButton.visibility = if (prefs.showKeepAwakeButton) View.VISIBLE else View.GONE
-            updateKeepAwakeIconVisual()
-        }
-
         letterLoupeView.setAccentColor(palette.accent)
-        if (::magnetLockBar.isInitialized) {
-            magnetLockBar.background = UiKit.pillDrawable(this, palette.accent)
-        }
+        scrubberView.setDeadzoneDp(prefs.swipeDeadzoneDp)
+        updateFocusDeckTheme()
 
         val sidePadLeft = if (leftHanded) dp(42) else 0
         val sidePadRight = if (leftHanded) 0 else dp(42)
@@ -509,29 +502,15 @@ class MainActivity : AppCompatActivity() {
         }
 
         adapter.notifyDataSetChanged()
+        if (::deckAppsGrid.isInitialized) {
+            refreshFocusDeckApps()
+        }
         listView.post { applyListTransforms() }
     }
 
     private fun setupGestureDetectors() {
-        val swipeThreshold = UiKit.dpF(this, 56f)
+        val swipeThreshold = UiKit.dpF(this, 60f)
         gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onDown(e: MotionEvent): Boolean = isPureAodActive
-
-            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                if (isPureAodActive && ::notifContainer.isInitialized && notifContainer.visibility == View.VISIBLE) {
-                    val rect = android.graphics.Rect()
-                    if (notifContainer.getGlobalVisibleRect(rect)) {
-                        val pad = dp(18)
-                        rect.inset(-pad, -pad)
-                        if (rect.contains(e.rawX.toInt(), e.rawY.toInt())) {
-                            showNotificationDetailSheet(null)
-                            return true
-                        }
-                    }
-                }
-                return false
-            }
-
             override fun onFling(
                 e1: MotionEvent?,
                 e2: MotionEvent,
@@ -541,19 +520,6 @@ class MainActivity : AppCompatActivity() {
                 val start = e1 ?: return false
                 val diffX = e2.x - start.x
                 val diffY = e2.y - start.y
-
-                // Im Pure-Always-On Modus: Wisch nach links oder nach oben holt den Launcher sanft zurück
-                if (isPureAodActive) {
-                    if (abs(diffX) > abs(diffY) && diffX < -swipeThreshold) {
-                        setPureAodMode(false, animate = true)
-                        return true
-                    }
-                    if (abs(diffY) > abs(diffX) && diffY < -swipeThreshold) {
-                        setPureAodMode(false, animate = true)
-                        return true
-                    }
-                    return false
-                }
 
                 if (abs(diffX) > abs(diffY) && abs(diffX) > swipeThreshold) {
                     val actionKey = if (diffX < 0) prefs.swipeLeftAction else prefs.swipeRightAction
@@ -579,41 +545,7 @@ class MainActivity : AppCompatActivity() {
         clockGestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
 
-            override fun onFling(
-                e1: MotionEvent?,
-                e2: MotionEvent,
-                velocityX: Float,
-                velocityY: Float
-            ): Boolean {
-                val start = e1 ?: return false
-                val diffX = e2.x - start.x
-                val diffY = e2.y - start.y
-                if (abs(diffX) > abs(diffY) && abs(diffX) > swipeThreshold) {
-                    if (isPureAodActive && diffX < -swipeThreshold) {
-                        setPureAodMode(false, animate = true)
-                        return true
-                    } else if (!isPureAodActive && diffX > swipeThreshold) {
-                        val actionKey = prefs.swipeRightAction
-                        if (!actionKey.isNullOrBlank()) {
-                            executeConfiguredAction(actionKey)
-                            return true
-                        }
-                    } else if (!isPureAodActive && diffX < -swipeThreshold) {
-                        val actionKey = prefs.swipeLeftAction
-                        if (!actionKey.isNullOrBlank()) {
-                            executeConfiguredAction(actionKey)
-                            return true
-                        }
-                    }
-                } else if (isPureAodActive && abs(diffY) > abs(diffX) && diffY < -swipeThreshold) {
-                    setPureAodMode(false, animate = true)
-                    return true
-                }
-                return false
-            }
-
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                if (isPureAodActive) return false
                 if (isEffectiveZen() && zenDrawerOpen) {
                     closeZenDrawer()
                 } else {
@@ -662,11 +594,11 @@ class MainActivity : AppCompatActivity() {
                 rebuildRows(allowAutoLaunch = false)
                 Toast.makeText(this, "Modus: ${prefs.modeDisplayName(nextMode)}", Toast.LENGTH_SHORT).show()
             }
-            LauncherPrefs.ACTION_PURE_AOD -> {
-                setPureAodMode(!isPureAodActive, animate = true)
-            }
             LauncherPrefs.ACTION_SEARCH -> {
                 if (searchContainer.visibility == View.VISIBLE) closeSearch() else openSearch()
+            }
+            LauncherPrefs.ACTION_FOCUS_DECK -> {
+                setFocusDeckOpen(!focusDeckOpen, animate = true)
             }
             else -> {
                 val target = allAppsIncludingHidden.firstOrNull { it.componentKey == actionKey }
@@ -680,34 +612,19 @@ class MainActivity : AppCompatActivity() {
     private fun buildUi(): View {
         val root = FrameLayout(this).apply {
             setBackgroundColor(UiKit.BG_OLED)
-            clipChildren = false
-            clipToPadding = false
         }
 
         mainColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(UiKit.BG_OLED)
-            clipChildren = false
-            clipToPadding = false
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setOnTouchListener { _, ev ->
-                if (isPureAodActive) {
-                    gestureDetector.onTouchEvent(ev)
-                    true
-                } else {
-                    false
-                }
-            }
         }
 
-        // Großer, zentrierter Always-On Header (clipChildren=false für flüssigen Zoom in die Mitte)
+        // Großer, zentrierter Always-On Header
         topFrame = FrameLayout(this).apply {
-            clipChildren = false
-            clipToPadding = false
-            translationZ = dp(4).toFloat()
             setPadding(dp(16), dp(14), dp(14), dp(8))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -725,21 +642,7 @@ class MainActivity : AppCompatActivity() {
                 Gravity.CENTER_HORIZONTAL
             )
             setOnTouchListener { _, ev ->
-                if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-                    val now = android.os.SystemClock.uptimeMillis()
-                    headerTapCount = if (now - lastHeaderTapTime <= 550L) headerTapCount + 1 else 1
-                    lastHeaderTapTime = now
-                    if (headerTapCount >= 3) {
-                        headerTapCount = 0
-                        if (prefs.hapticFeedback) {
-                            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        }
-                        openSettings()
-                        return@setOnTouchListener true
-                    }
-                }
-                clockGestureDetector.onTouchEvent(ev)
-                true
+                handleClockHeaderTouch(ev)
             }
         }
 
@@ -843,19 +746,7 @@ class MainActivity : AppCompatActivity() {
         })
         iconsCol.addView(createFramelessIconButton(settingsIconView) { openSettings() })
 
-        keepAwakeIconView = LineIconView(this, IconType.EYE_OFF, Color.parseColor("#353535"), 17)
-        keepAwakeButton = createFramelessIconButton(keepAwakeIconView) {
-            toggleKeepScreenOn()
-        }.apply {
-            layoutParams = FrameLayout.LayoutParams(
-                dp(38),
-                dp(38),
-                Gravity.TOP or Gravity.START
-            )
-        }
-
         topFrame.addView(clockContainer)
-        topFrame.addView(keepAwakeButton)
         topFrame.addView(iconsCol)
 
         // Such-Pille
@@ -925,7 +816,7 @@ class MainActivity : AppCompatActivity() {
         searchContainer.addView(clearButton)
 
         // Hauptbereich: 3D-gekrümmte App-Trommel + gekrümmtes Magnet-Buchstabenrad
-        contentArea = FrameLayout(this).apply {
+        val contentArea = FrameLayout(this).apply {
             clipChildren = false
             clipToPadding = false
             layoutParams = LinearLayout.LayoutParams(
@@ -1088,8 +979,7 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     capturedAppEntry = null
                     capturedAdapterPos = -1
-                    hideMagnetLockBar()
-                }
+                            }
             }
             onScrubStateChanged = { active, launchCaptured ->
                 if (active) {
@@ -1130,23 +1020,21 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        contentArea.addView(listView)
-        contentArea.addView(topFade)
-        contentArea.addView(bottomFade)
-        magnetLockBar = View(this).apply {
-            background = UiKit.pillDrawable(this@MainActivity, palette.accent)
-            visibility = View.GONE
-            alpha = 0f
+        launcherLayer = FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(
-                dp(3),
-                dp(20),
-                Gravity.TOP or Gravity.START
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
+        launcherLayer.addView(listView)
+        launcherLayer.addView(topFade)
+        launcherLayer.addView(bottomFade)
+        launcherLayer.addView(scrubberView)
+        launcherLayer.addView(letterLoupeView)
 
-        contentArea.addView(magnetLockBar)
-        contentArea.addView(scrubberView)
-        contentArea.addView(letterLoupeView)
+        focusDeckView = buildFocusDeckView()
+        contentArea.addView(launcherLayer)
+        contentArea.addView(focusDeckView)
 
         mainColumn.addView(topFrame)
         mainColumn.addView(searchContainer)
@@ -1179,26 +1067,7 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        pureAodHintView = TextView(this).apply {
-            text = "←  ZURÜCK ZU DEN APPS"
-            setTextColor(Color.parseColor("#2B2B2B"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-            typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
-            letterSpacing = 0.14f
-            gravity = Gravity.CENTER_HORIZONTAL
-            visibility = View.GONE
-            alpha = 0f
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            ).apply {
-                bottomMargin = dp(44)
-            }
-        }
-
         root.addView(mainColumn)
-        root.addView(pureAodHintView)
         root.addView(touchGlowView)
         root.addView(topStatusScrim)
         root.addView(bottomNavScrim)
@@ -1227,6 +1096,9 @@ class MainActivity : AppCompatActivity() {
             val sidePadLeft = if (prefs.leftHandedMode) dp(42) else 0
             val sidePadRight = if (prefs.leftHandedMode) 0 else dp(42)
             listView.setPadding(sidePadLeft, dp(14), sidePadRight, bottomSafe + dp(52))
+            if (::focusDeckView.isInitialized) {
+                focusDeckView.setPadding(dp(18), dp(6), dp(18), bottomSafe + dp(18))
+            }
 
             val scrubBottom = if (prefs.hideNavBar) dp(68) else effectiveNavBottom + dp(84)
             scrubberView.setPadding(0, dp(10), 0, scrubBottom)
@@ -1243,12 +1115,7 @@ class MainActivity : AppCompatActivity() {
                 UiKit.applyOledSystemBars(this, prefs.hideStatusBar, prefs.hideNavBar, adjustNothing = true)
             }
 
-            (pureAodHintView.layoutParams as FrameLayout.LayoutParams).bottomMargin = effectiveNavBottom + dp(28)
-            pureAodHintView.requestLayout()
-            listView.post {
-                applyListTransforms()
-                applyPureAodTransform()
-            }
+            listView.post { applyListTransforms() }
             insets
         }
 
@@ -1395,10 +1262,8 @@ class MainActivity : AppCompatActivity() {
             }
         } else if (!interacting) {
             rowSuctionMap.clear()
-            hideMagnetLockBar()
-        } else {
-            hideMagnetLockBar()
-        }
+            } else {
+            }
 
         // Aktuell anvisierte Zeile für deutliche Vorschau schon am Rand (vor dem Magneten)
         val previewChildIndex = if (!activeMagnetLocked && lastScrubbedAdapterPos in firstPos..lastVisPos) {
@@ -1406,7 +1271,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             -1
         }
-        var lockBarUpdated = false
+
 
         // Großzügiger Daumen-Sicherheitsabstand, damit der Name NIEMALS unter dem Finger landet
         val thumbSafeClearancePx = dp(52).toFloat()
@@ -1516,10 +1381,6 @@ class MainActivity : AppCompatActivity() {
                 blendTextColor(child, palette.capturedText, cleanSuction)
                 setRowBlur(child, 0f)
 
-                if (activeMagnetLocked && i == bestChildIndex && cleanSuction > 0.08f) {
-                    updateMagnetLockBar(child, textStart, textEnd, cleanSuction, rightAligned, leftHanded)
-                    lockBarUpdated = true
-                }
             } else {
                 val isPreviewTarget = (i == previewChildIndex) && wNorm > 0.05f
                 val waveShift = lift * listWavePullPx * waveDir * (1f - mNorm * 0.58f) +
@@ -1575,47 +1436,6 @@ class MainActivity : AppCompatActivity() {
                     setRowBlur(child, blurStrength)
                 }
             }
-        }
-        if (!lockBarUpdated) {
-            hideMagnetLockBar()
-        }
-    }
-
-    private fun updateMagnetLockBar(
-        child: View,
-        textStart: Float,
-        textEnd: Float,
-        suction: Float,
-        rightAligned: Boolean,
-        leftHanded: Boolean
-    ) {
-        if (!::magnetLockBar.isInitialized) return
-        if (magnetLockBar.visibility != View.VISIBLE) {
-            magnetLockBar.visibility = View.VISIBLE
-        }
-        val barW = dp(3).toFloat()
-        val barH = dp(20).toFloat()
-        val gap = dp(10).toFloat()
-        val barX = if (rightAligned || leftHanded) {
-            (listView.left + child.left + textEnd + child.translationX + gap)
-                .coerceIn(dp(8).toFloat(), (listView.width - barW - dp(8)).coerceAtLeast(dp(8).toFloat()))
-        } else {
-            (listView.left + child.left + textStart + child.translationX - gap - barW)
-                .coerceIn(dp(8).toFloat(), (listView.width - barW - dp(8)).coerceAtLeast(dp(8).toFloat()))
-        }
-        val barY = (listView.top + child.top + child.translationY + child.height * 0.5f - barH * 0.5f)
-            .coerceIn(dp(4).toFloat(), (listView.height - barH - dp(4)).coerceAtLeast(dp(4).toFloat()))
-
-        magnetLockBar.translationX = barX
-        magnetLockBar.translationY = barY
-        magnetLockBar.scaleY = 0.55f + 0.45f * suction
-        magnetLockBar.alpha = suction.coerceIn(0f, 1f)
-    }
-
-    private fun hideMagnetLockBar() {
-        if (::magnetLockBar.isInitialized && magnetLockBar.visibility != View.GONE) {
-            magnetLockBar.alpha = 0f
-            magnetLockBar.visibility = View.GONE
         }
     }
 
@@ -1724,138 +1544,6 @@ class MainActivity : AppCompatActivity() {
         val tv = view as? TextView ?: return
         val baseColor = tv.tag as? Int ?: return
         tv.setTextColor(MotionKit.lerpColor(baseColor, targetColor, fraction))
-    }
-
-    private fun setPureAodMode(active: Boolean, animate: Boolean) {
-        if (isPureAodActive == active && animate) return
-        isPureAodActive = active
-
-        if (active) {
-            if (searchContainer.visibility == View.VISIBLE) closeSearch()
-            scrubberView.resetGesture()
-            hideMagnetLockBar()
-            letterLoupeView.alpha = 0f
-            letterLoupeView.visibility = View.GONE
-        }
-
-        if (prefs.hapticFeedback && animate) {
-            mainColumn.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        }
-
-        applyPureAodWindowSettings(dimAndThrottle = active)
-
-        if (animate) {
-            pureAodSpring.target = if (active) 1f else 0f
-            if (!pureAodLoopRunning) {
-                pureAodLoopRunning = true
-                lastPureAodNanos = 0L
-                Choreographer.getInstance().postFrameCallback(pureAodFrameCallback)
-            }
-        } else {
-            pureAodSpring.snapTo(if (active) 1f else 0f)
-            applyPureAodTransform()
-        }
-    }
-
-    private fun applyPureAodTransform() {
-        if (!::clockContainer.isInitialized || !::contentArea.isInitialized || !::mainColumn.isInitialized) return
-        val t = pureAodSpring.value.coerceIn(0f, 1f)
-
-        val screenH = mainColumn.height.toFloat()
-        val clockH = clockContainer.height.toFloat()
-        val targetDropY = if (screenH > 0f && clockH > 0f) {
-            (screenH * 0.42f - topFrame.paddingTop - clockH * 0.5f).coerceAtLeast(dp(36).toFloat())
-        } else {
-            dp(140).toFloat()
-        }
-
-        val clockScale = 1f + 0.34f * t
-        clockContainer.pivotX = clockContainer.width * 0.5f
-        clockContainer.pivotY = clockContainer.height * 0.5f
-        clockContainer.scaleX = clockScale
-        clockContainer.scaleY = clockScale
-        clockContainer.translationX = pixelShiftX
-        clockContainer.translationY = pixelShiftY + targetDropY * t
-
-        val contentAlpha = (1f - t * 1.45f).coerceIn(0f, 1f)
-        contentArea.alpha = contentAlpha
-        contentArea.translationX = dp(52).toFloat() * t
-        val contentScale = 1f - 0.045f * t
-        contentArea.scaleX = contentScale
-        contentArea.scaleY = contentScale
-        contentArea.visibility = if (t >= 0.96f) View.INVISIBLE else View.VISIBLE
-
-        val iconsAlpha = (1f - t * 1.65f).coerceIn(0f, 1f)
-        iconsCol.alpha = iconsAlpha
-        iconsCol.visibility = if (t >= 0.90f) View.INVISIBLE else View.VISIBLE
-
-        if (::pureAodHintView.isInitialized) {
-            val hintAlpha = ((t - 0.55f) / 0.45f).coerceIn(0f, 0.85f)
-            pureAodHintView.alpha = hintAlpha
-            pureAodHintView.visibility = if (hintAlpha > 0.02f) View.VISIBLE else View.GONE
-            pureAodHintView.setTextColor(palette.scrubberRest)
-        }
-    }
-
-    private fun toggleKeepScreenOn() {
-        if (!keepScreenOnActive && currentBatteryPct in 1..15 && !currentBatteryCharging) {
-            Toast.makeText(this, "Akku zu niedrig (≤ 15 %)", Toast.LENGTH_SHORT).show()
-            return
-        }
-        keepScreenOnActive = !keepScreenOnActive
-        if (prefs.hapticFeedback) {
-            keepAwakeButton.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        }
-        applyKeepScreenOnState()
-        Toast.makeText(
-            this,
-            if (keepScreenOnActive) "Bildschirm bleibt an" else "Automatische Abschaltung an",
-            Toast.LENGTH_SHORT
-        ).show()
-    }
-
-    private fun applyKeepScreenOnState() {
-        if (keepScreenOnActive) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-        updateKeepAwakeIconVisual()
-    }
-
-    private fun updateKeepAwakeIconVisual() {
-        if (!::keepAwakeIconView.isInitialized) return
-        if (keepScreenOnActive) {
-            keepAwakeIconView.setIcon(IconType.EYE_OPEN)
-            keepAwakeIconView.setTint(palette.accent)
-        } else {
-            keepAwakeIconView.setIcon(IconType.EYE_OFF)
-            keepAwakeIconView.setTint(palette.iconTint)
-        }
-    }
-
-    private fun applyPureAodWindowSettings(dimAndThrottle: Boolean) {
-        val lp = window.attributes
-        val targetBrightness = if (dimAndThrottle && prefs.pureAodAutoDim) {
-            if (prefs.isNightEffective()) 0.04f else 0.11f
-        } else {
-            WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-        }
-        var changed = false
-        if (lp.screenBrightness != targetBrightness) {
-            lp.screenBrightness = targetBrightness
-            changed = true
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val targetHz = if (dimAndThrottle) 60f else 0f
-            if (lp.preferredRefreshRate != targetHz) {
-                lp.preferredRefreshRate = targetHz
-                changed = true
-            }
-        }
-        if (changed) {
-            window.attributes = lp
-        }
     }
 
     private fun openZenDrawer() {
@@ -2865,6 +2553,777 @@ class MainActivity : AppCompatActivity() {
         dialogRef = UiKit.showBottomSheet(this, content, mainColumn, isEffectiveBlur())
     }
 
+    // -----------------------------------------------------------------------
+    // 3-PHASEN HEADER-SWIPE & FOKUS- / UTILITY-DECK (KEIN FAKE-AOD)
+    // -----------------------------------------------------------------------
+    private fun handleClockHeaderTouch(ev: MotionEvent): Boolean {
+        val deadzonePx = UiKit.dpF(this, prefs.swipeDeadzoneDp.toFloat())
+        val snapPx = UiKit.dpF(this, 112f).coerceAtLeast(deadzonePx + UiKit.dpF(this, 48f))
+
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val now = android.os.SystemClock.uptimeMillis()
+                headerTapCount = if (now - lastHeaderTapTime <= 550L) headerTapCount + 1 else 1
+                lastHeaderTapTime = now
+                if (headerTapCount >= 3) {
+                    headerTapCount = 0
+                    headerSwipeTracking = false
+                    if (prefs.hapticFeedback) {
+                        clockContainer.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                    openSettings()
+                    return true
+                }
+                headerSwipeTracking = true
+                headerSwipeDownX = ev.rawX
+                headerSwipeDownY = ev.rawY
+                headerSwipeSnapped = false
+                headerSwipeConsumed = false
+                clockGestureDetector.onTouchEvent(ev)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!headerSwipeTracking) {
+                    clockGestureDetector.onTouchEvent(ev)
+                    return true
+                }
+                val dx = ev.rawX - headerSwipeDownX
+                val dy = ev.rawY - headerSwipeDownY
+                // Wisch nach links (oder von oben rechts nach innen/unten) öffnet das Deck; Wisch nach rechts/oben schließt es
+                val rawIntentPx = if (!focusDeckOpen) {
+                    maxOf(-dx, dy * 0.85f).coerceAtLeast(0f)
+                } else {
+                    maxOf(dx, -dy * 0.85f).coerceAtLeast(0f)
+                }
+
+                val curve = MotionKit.evaluateThreePhaseCurve(
+                    rawDistancePx = rawIntentPx,
+                    deadzonePx = deadzonePx,
+                    snapDistancePx = snapPx
+                )
+
+                if (curve.phase > 0) {
+                    headerSwipeConsumed = true
+                    headerTapCount = 0
+                    val previewOpenFraction = if (!focusDeckOpen) {
+                        curve.dampedProgress
+                    } else {
+                        1f - curve.dampedProgress
+                    }
+                    applyFocusDeckTransition(previewOpenFraction)
+
+                    if (curve.snapped && !headerSwipeSnapped) {
+                        headerSwipeSnapped = true
+                        if (prefs.hapticFeedback) {
+                            clockContainer.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                    } else if (!curve.snapped && headerSwipeSnapped && rawIntentPx < snapPx - dp(18)) {
+                        headerSwipeSnapped = false
+                    }
+                    return true
+                }
+                clockGestureDetector.onTouchEvent(ev)
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val wasConsumed = headerSwipeConsumed
+                val shouldToggle = (ev.actionMasked == MotionEvent.ACTION_UP) && headerSwipeSnapped
+                headerSwipeTracking = false
+                headerSwipeConsumed = false
+                headerSwipeSnapped = false
+
+                if (wasConsumed) {
+                    val targetOpen = if (shouldToggle) !focusDeckOpen else focusDeckOpen
+                    setFocusDeckOpen(targetOpen, animate = true)
+                    return true
+                }
+                clockGestureDetector.onTouchEvent(ev)
+                return true
+            }
+        }
+        clockGestureDetector.onTouchEvent(ev)
+        return true
+    }
+
+    private fun applyFocusDeckTransition(openFraction: Float) {
+        val f = openFraction.coerceIn(0f, 1f)
+        // Uhr bleibt kompakt OBEN verankert (nur minimal abgesenkt & sanft skaliert – kein Fake-AOD in der Mitte)
+        val clockShiftY = dp(10).toFloat() * f
+        val clockScale = 1f - 0.06f * f
+        clockContainer.translationY = clockShiftY
+        clockContainer.scaleX = clockScale
+        clockContainer.scaleY = clockScale
+
+        launcherLayer.visibility = if (f < 0.99f) View.VISIBLE else View.GONE
+        launcherLayer.alpha = (1f - f * 1.15f).coerceIn(0f, 1f)
+        launcherLayer.translationX = -dp(26).toFloat() * f
+
+        focusDeckView.visibility = if (f > 0.01f) View.VISIBLE else View.GONE
+        focusDeckView.alpha = ((f - 0.08f) / 0.92f).coerceIn(0f, 1f)
+        focusDeckView.translationX = dp(28).toFloat() * (1f - f)
+    }
+
+    private fun setFocusDeckOpen(open: Boolean, animate: Boolean) {
+        if (open && searchContainer.visibility == View.VISIBLE) {
+            closeSearch()
+        }
+        if (!open && ::deckNoteInput.isInitialized && deckNoteInput.hasFocus()) {
+            deckNoteInput.clearFocus()
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(deckNoteInput.windowToken, 0)
+        }
+        focusDeckOpen = open
+        if (!open) {
+            setStayAwake(false)
+        } else {
+            refreshFocusDeckApps()
+            syncDeckNoteFromPrefs()
+            updateTimerUi(fromTick = false)
+            updateFlashlightButtonStyle()
+        }
+
+        val targetF = if (open) 1f else 0f
+        if (!animate) {
+            applyFocusDeckTransition(targetF)
+            return
+        }
+
+        val startF = if (focusDeckView.visibility == View.VISIBLE) focusDeckView.alpha else (if (open) 0f else 1f)
+        android.animation.ValueAnimator.ofFloat(startF, targetF).apply {
+            duration = 210L
+            interpolator = DecelerateInterpolator(2.2f)
+            addUpdateListener { anim ->
+                applyFocusDeckTransition(anim.animatedValue as Float)
+            }
+            start()
+        }
+    }
+
+    private fun buildFocusDeckView(): LinearLayout {
+        val deck = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            alpha = 0f
+            setPadding(dp(18), dp(6), dp(18), dp(24))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        // 1) Kompakte Deck-Kopfzeile: optionaler Wachhalte-Knopf oben links + Titel + Schließen
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(10))
+        }
+
+        deckWakeIcon = LineIconView(this, IconType.EYE, UiKit.TEXT_MUTED, 17)
+        val wakeBtn = FrameLayout(this).apply {
+            background = UiKit.rippleSelectable(this@MainActivity, 999f, UiKit.SURFACE_CARD, UiKit.BORDER_SUBTLE)
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(10) }
+            addView(
+                deckWakeIcon,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER
+                )
+            )
+            setOnClickListener {
+                setStayAwake(!stayAwakeActive)
+                if (prefs.hapticFeedback) {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                }
+                Toast.makeText(
+                    this@MainActivity,
+                    if (stayAwakeActive) "Display bleibt im Fokus-Deck wach" else "Automatisches Abschalten aktiv",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
+        deckHeaderHint = TextView(this).apply {
+            text = "FOKUS-DECK · LOKAL"
+            setTextColor(UiKit.TEXT_MUTED)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            typeface = UiKit.monoTypeface(this@MainActivity, bold = true)
+            letterSpacing = 0.14f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val closeDeckBtn = FrameLayout(this).apply {
+            background = UiKit.rippleSelectable(this@MainActivity, 999f, UiKit.SURFACE_CARD, UiKit.BORDER_SUBTLE)
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+            addView(
+                LineIconView(this@MainActivity, IconType.CLOSE, UiKit.TEXT_SECONDARY, 15),
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER
+                )
+            )
+            setOnClickListener { setFocusDeckOpen(false, animate = true) }
+        }
+
+        headerRow.addView(wakeBtn)
+        headerRow.addView(deckHeaderHint)
+        headerRow.addView(closeDeckBtn)
+        deck.addView(headerRow)
+
+        // 2) Offline 1-Tap-Timer Karte (1 / 3 / 5 / 15 / 25 Min.)
+        val timerCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiKit.cardDrawable(this@MainActivity, 16f, UiKit.SURFACE_CARD, UiKit.BORDER_SUBTLE)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        }
+
+        val timerTopRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(8))
+        }
+        timerTopRow.addView(TextView(this).apply {
+            text = "1-TAP TIMER"
+            setTextColor(UiKit.TEXT_MUTED)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            typeface = UiKit.monoTypeface(this@MainActivity, bold = true)
+            letterSpacing = 0.14f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        deckTimerDisplay = TextView(this).apply {
+            text = "Bereit"
+            setTextColor(UiKit.TEXT_SECONDARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = UiKit.monoTypeface(this@MainActivity, bold = true)
+        }
+        timerTopRow.addView(deckTimerDisplay)
+        timerCard.addView(timerTopRow)
+
+        val presetsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        deckTimerChips.clear()
+        val presets = intArrayOf(1, 3, 5, 15, 25)
+        presets.forEachIndexed { idx, mins ->
+            val chip = TextView(this).apply {
+                text = "${mins}m"
+                setTextColor(UiKit.TEXT_PRIMARY)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                typeface = UiKit.monoTypeface(this@MainActivity, bold = true)
+                gravity = Gravity.CENTER
+                background = UiKit.pillDrawable(this@MainActivity, UiKit.SURFACE_ELEVATED, UiKit.BORDER_SUBTLE)
+                setPadding(dp(6), dp(8), dp(6), dp(8))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx < presets.lastIndex) marginEnd = dp(6)
+                }
+                setOnClickListener { startOfflineTimer(mins) }
+            }
+            deckTimerChips.add(mins to chip)
+            presetsRow.addView(chip)
+        }
+        timerCard.addView(presetsRow)
+
+        deckTimerControls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            visibility = View.GONE
+            setPadding(0, dp(8), 0, 0)
+        }
+        deckTimerPauseBtn = TextView(this).apply {
+            text = "Pause"
+            setTextColor(UiKit.TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = UiKit.monoTypeface(this@MainActivity, bold = true)
+            background = UiKit.pillDrawable(this@MainActivity, UiKit.SURFACE_ELEVATED, UiKit.BORDER_SUBTLE)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(8) }
+            setOnClickListener { togglePauseOfflineTimer() }
+        }
+        val stopBtn = TextView(this).apply {
+            text = "Stopp"
+            setTextColor(UiKit.TEXT_MUTED)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
+            background = UiKit.pillDrawable(this@MainActivity, UiKit.SURFACE_ELEVATED, UiKit.BORDER_SUBTLE)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnClickListener { stopOfflineTimer() }
+        }
+        deckTimerControls.addView(deckTimerPauseBtn)
+        deckTimerControls.addView(stopBtn)
+        timerCard.addView(deckTimerControls)
+        deck.addView(timerCard)
+
+        // 3) Kurzes Offline-Notizfeld (lokal gespeichert)
+        val noteCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiKit.cardDrawable(this@MainActivity, 16f, UiKit.SURFACE_CARD, UiKit.BORDER_SUBTLE)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        }
+        val noteTopRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(4))
+        }
+        noteTopRow.addView(TextView(this).apply {
+            text = "NOTIZ"
+            setTextColor(UiKit.TEXT_MUTED)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            typeface = UiKit.monoTypeface(this@MainActivity, bold = true)
+            letterSpacing = 0.14f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        deckNoteClearBtn = TextView(this).apply {
+            text = "Leeren"
+            setTextColor(UiKit.TEXT_MUTED)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
+            visibility = View.GONE
+            setPadding(dp(8), dp(2), dp(2), dp(2))
+            setOnClickListener {
+                deckNoteInput.setText("")
+                prefs.quickNote = ""
+            }
+        }
+        noteTopRow.addView(deckNoteClearBtn)
+        noteCard.addView(noteTopRow)
+
+        deckNoteInput = EditText(this).apply {
+            hint = "Kurzer Gedanke, Einkauf oder Fokus-Punkt…"
+            setTextColor(UiKit.TEXT_PRIMARY)
+            setHintTextColor(UiKit.TEXT_MUTED)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = UiKit.typefaceFor(this@MainActivity, 0, bold = false)
+            background = null
+            minLines = 2
+            maxLines = 4
+            gravity = Gravity.TOP or Gravity.START
+            setPadding(0, dp(2), 0, dp(2))
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    if (suppressNoteWatcher) return
+                    val content = s?.toString().orEmpty()
+                    prefs.quickNote = content
+                    deckNoteClearBtn.visibility = if (content.isNotEmpty()) View.VISIBLE else View.GONE
+                }
+            })
+        }
+        noteCard.addView(deckNoteInput)
+        deck.addView(noteCard)
+
+        // Flexibler Leerraum, damit Fokus-Apps & Schnell-Buttons exakt in Daumenreichweite unten sitzen
+        deck.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        })
+
+        // 4) Unten in Daumenreichweite: 4–6 angepinnte Fokus-Apps
+        val appsHeaderRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), 0, dp(2), dp(8))
+        }
+        appsHeaderRow.addView(TextView(this).apply {
+            text = "FOKUS-APPS"
+            setTextColor(UiKit.TEXT_MUTED)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            typeface = UiKit.monoTypeface(this@MainActivity, bold = true)
+            letterSpacing = 0.14f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        appsHeaderRow.addView(TextView(this).apply {
+            text = "Anpassen"
+            setTextColor(UiKit.TEXT_SECONDARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
+            setPadding(dp(8), dp(4), dp(2), dp(4))
+            setOnClickListener { showFocusDeckAppsPickerSheet() }
+        })
+        deck.addView(appsHeaderRow)
+
+        deckAppsGrid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        }
+        deck.addView(deckAppsGrid)
+
+        // 5) Ganz unten: Schnell-Buttons für Blitzsuche & Taschenlampe
+        val quickRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val searchBtn = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = UiKit.rippleSelectable(this@MainActivity, 14f, UiKit.SURFACE_CARD, UiKit.BORDER_SUBTLE)
+            setPadding(dp(14), dp(13), dp(14), dp(13))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8)
+            }
+            addView(LineIconView(this@MainActivity, IconType.SEARCH, UiKit.TEXT_PRIMARY, 16))
+            addView(TextView(this@MainActivity).apply {
+                text = "Blitzsuche"
+                setTextColor(UiKit.TEXT_PRIMARY)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                typeface = UiKit.typefaceFor(this@MainActivity, 0, bold = true)
+                setPadding(dp(8), 0, 0, 0)
+            })
+            setOnClickListener {
+                setFocusDeckOpen(false, animate = false)
+                openSearch()
+            }
+        }
+
+        deckFlashIcon = LineIconView(this, IconType.FLASH, UiKit.TEXT_PRIMARY, 16)
+        deckFlashLabel = TextView(this).apply {
+            text = "Taschenlampe"
+            setTextColor(UiKit.TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = UiKit.typefaceFor(this@MainActivity, 0, bold = true)
+            setPadding(dp(8), 0, 0, 0)
+        }
+        deckFlashBtn = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = UiKit.rippleSelectable(this@MainActivity, 14f, UiKit.SURFACE_CARD, UiKit.BORDER_SUBTLE)
+            setPadding(dp(14), dp(13), dp(14), dp(13))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            addView(deckFlashIcon)
+            addView(deckFlashLabel)
+            setOnClickListener {
+                val state = MotionKit.toggleFlashlight(this@MainActivity)
+                if (state != null) {
+                    if (prefs.hapticFeedback) {
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                    updateFlashlightButtonStyle()
+                } else {
+                    Toast.makeText(this@MainActivity, "Taschenlampe nicht verfügbar", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        quickRow.addView(searchBtn)
+        quickRow.addView(deckFlashBtn)
+        deck.addView(quickRow)
+
+        return deck
+    }
+
+    private fun refreshFocusDeckApps() {
+        if (!::deckAppsGrid.isInitialized) return
+        deckAppsGrid.removeAllViews()
+
+        val appByKey = allAppsIncludingHidden.associateBy { it.componentKey }
+        val pinned = prefs.getFocusFavorites().mapNotNull { appByKey[it] }.toMutableList()
+        if (pinned.isEmpty()) {
+            val fallbackKeys = if (prefs.useDynamicFavorites) {
+                prefs.getTopUsedApps(6) + prefs.getFavorites()
+            } else {
+                prefs.getFavorites() + prefs.getTopUsedApps(6)
+            }
+            for (k in fallbackKeys.distinct()) {
+                if (pinned.size >= 6) break
+                appByKey[k]?.let { pinned.add(it) }
+            }
+            if (pinned.size < 4) {
+                for (app in allVisibleApps) {
+                    if (pinned.size >= 6) break
+                    if (pinned.none { it.componentKey == app.componentKey }) {
+                        pinned.add(app)
+                    }
+                }
+            }
+        }
+
+        val displayApps = pinned.take(6)
+        if (displayApps.isEmpty()) return
+
+        var idx = 0
+        while (idx < displayApps.size) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(7) }
+            }
+            for (col in 0 until 2) {
+                val entry = displayApps.getOrNull(idx + col)
+                if (entry != null) {
+                    val cell = TextView(this).apply {
+                        text = entry.label
+                        setTextColor(palette.favText)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                        typeface = UiKit.typefaceFor(this@MainActivity, prefs.fontStyle, bold = true)
+                        isSingleLine = true
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                        background = UiKit.rippleSelectable(this@MainActivity, 13f, UiKit.SURFACE_CARD, UiKit.BORDER_SUBTLE)
+                        setPadding(dp(14), dp(12), dp(12), dp(12))
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            if (col == 0) marginEnd = dp(7)
+                        }
+                        setOnClickListener {
+                            setFocusDeckOpen(false, animate = false)
+                            launchWithOptionalPause(entry)
+                        }
+                        setOnLongClickListener {
+                            showFocusDeckAppsPickerSheet()
+                            true
+                        }
+                    }
+                    row.addView(cell)
+                } else {
+                    row.addView(View(this).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+                    })
+                }
+            }
+            deckAppsGrid.addView(row)
+            idx += 2
+        }
+    }
+
+    private fun showFocusDeckAppsPickerSheet() {
+        val apps = allAppsIncludingHidden
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(TextView(this).apply {
+            text = "Fokus-Deck Apps (max. 6)"
+            setTextColor(UiKit.TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            typeface = UiKit.typefaceFor(this@MainActivity, 0, bold = true)
+            setPadding(0, 0, 0, dp(4))
+        })
+        content.addView(TextView(this).apply {
+            text = "Wähle bis zu 6 Apps für direkten Einhand-Zugriff im Fokus-Deck."
+            setTextColor(UiKit.TEXT_SECONDARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(0, 0, 0, dp(12))
+        })
+
+        val scroll = android.widget.ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(380))
+        }
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        for (app in apps) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = UiKit.rippleSelectable(this@MainActivity, 10f)
+                setPadding(dp(10), dp(11), dp(10), dp(11))
+            }
+            val nameTv = TextView(this).apply {
+                text = app.label
+                setTextColor(UiKit.TEXT_PRIMARY)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val badgeTv = TextView(this).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                typeface = UiKit.monoTypeface(this@MainActivity, bold = true)
+            }
+            fun updateBadge() {
+                val pinned = prefs.isFocusFavorite(app.componentKey)
+                badgeTv.text = if (pinned) "GEPINNT" else ""
+                badgeTv.setTextColor(palette.accent)
+            }
+            updateBadge()
+            row.setOnClickListener {
+                val currentlyPinned = prefs.isFocusFavorite(app.componentKey)
+                if (!currentlyPinned && prefs.getFocusFavorites().size >= 6) {
+                    Toast.makeText(this@MainActivity, "Maximal 6 Fokus-Apps möglich", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                prefs.toggleFocusFavorite(app.componentKey)
+                updateBadge()
+                refreshFocusDeckApps()
+            }
+            row.addView(nameTv)
+            row.addView(badgeTv)
+            list.addView(row)
+        }
+
+        scroll.addView(list)
+        content.addView(scroll)
+        UiKit.showBottomSheet(this, content, mainColumn, isEffectiveBlur())
+    }
+
+    private fun syncDeckNoteFromPrefs() {
+        if (!::deckNoteInput.isInitialized) return
+        val saved = prefs.quickNote
+        if (deckNoteInput.text?.toString() != saved) {
+            suppressNoteWatcher = true
+            deckNoteInput.setText(saved)
+            deckNoteInput.setSelection(saved.length)
+            suppressNoteWatcher = false
+        }
+        deckNoteClearBtn.visibility = if (saved.isNotEmpty()) View.VISIBLE else View.GONE
+    }
+
+    private fun setStayAwake(enabled: Boolean) {
+        stayAwakeActive = enabled
+        if (enabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        if (::deckWakeIcon.isInitialized) {
+            deckWakeIcon.setTint(if (enabled) palette.accent else UiKit.TEXT_MUTED)
+        }
+    }
+
+    private fun updateFlashlightButtonStyle() {
+        if (!::deckFlashBtn.isInitialized) return
+        val on = MotionKit.isFlashlightOn
+        val fg = if (on) Color.BLACK else UiKit.TEXT_PRIMARY
+        val bg = if (on) palette.accent else UiKit.SURFACE_CARD
+        val border = if (on) palette.accent else UiKit.BORDER_SUBTLE
+        deckFlashBtn.background = UiKit.rippleSelectable(this, 14f, bg, border)
+        deckFlashIcon.setTint(fg)
+        deckFlashLabel.setTextColor(fg)
+        deckFlashLabel.text = if (on) "Licht an" else "Taschenlampe"
+    }
+
+    private fun updateFocusDeckTheme() {
+        if (!::deckWakeIcon.isInitialized) return
+        deckWakeIcon.setTint(if (stayAwakeActive) palette.accent else UiKit.TEXT_MUTED)
+        updateFlashlightButtonStyle()
+        if (::deckAppsGrid.isInitialized) refreshFocusDeckApps()
+    }
+
+    // --- Offline 1-Tap Timer ---
+    private fun startOfflineTimer(minutes: Int) {
+        val totalMs = minutes * 60_000L
+        prefs.timerTotalMs = totalMs
+        prefs.timerPausedRemainMs = 0L
+        prefs.timerEndEpochMs = System.currentTimeMillis() + totalMs
+        if (prefs.hapticFeedback) {
+            clockContainer.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+        updateTimerUi(fromTick = false)
+        ensureTimerLoopIfNeeded()
+    }
+
+    private fun togglePauseOfflineTimer() {
+        val endMs = prefs.timerEndEpochMs
+        val pausedMs = prefs.timerPausedRemainMs
+        if (endMs > 0L) {
+            val rem = (endMs - System.currentTimeMillis()).coerceAtLeast(0L)
+            prefs.timerEndEpochMs = 0L
+            prefs.timerPausedRemainMs = rem
+        } else if (pausedMs > 0L) {
+            prefs.timerEndEpochMs = System.currentTimeMillis() + pausedMs
+            prefs.timerPausedRemainMs = 0L
+        }
+        updateTimerUi(fromTick = false)
+        ensureTimerLoopIfNeeded()
+    }
+
+    private fun stopOfflineTimer() {
+        prefs.clearTimer()
+        timerLoopRunning = false
+        mainHandler.removeCallbacks(timerTickRunnable)
+        batteryBarView.updateTimerProgress(false, 0f)
+        updateTimerUi(fromTick = false)
+        updateClockAndPalette(shiftPixels = false)
+    }
+
+    private fun isTimerRunningNow(): Boolean = prefs.timerEndEpochMs > System.currentTimeMillis()
+
+    private fun getRemainingTimerMs(): Long {
+        val endMs = prefs.timerEndEpochMs
+        if (endMs > 0L) {
+            return (endMs - System.currentTimeMillis()).coerceAtLeast(0L)
+        }
+        return prefs.timerPausedRemainMs.coerceAtLeast(0L)
+    }
+
+    private fun ensureTimerLoopIfNeeded() {
+        if (isTimerRunningNow() && !timerLoopRunning) {
+            timerLoopRunning = true
+            mainHandler.post(timerTickRunnable)
+        }
+    }
+
+    private fun updateTimerUi(fromTick: Boolean) {
+        val endMs = prefs.timerEndEpochMs
+        val pausedMs = prefs.timerPausedRemainMs
+        val totalMs = prefs.timerTotalMs
+
+        if (endMs > 0L && System.currentTimeMillis() >= endMs) {
+            // Timer abgelaufen!
+            prefs.clearTimer()
+            batteryBarView.updateTimerProgress(false, 0f)
+            if (fromTick) {
+                if (prefs.hapticFeedback) {
+                    clockContainer.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                }
+                Toast.makeText(this, "Timer beendet", Toast.LENGTH_LONG).show()
+            }
+            if (::deckTimerDisplay.isInitialized) {
+                deckTimerDisplay.text = "Fertig"
+                deckTimerDisplay.setTextColor(palette.accent)
+                deckTimerControls.visibility = View.GONE
+            }
+            updateClockAndPalette(shiftPixels = false)
+            return
+        }
+
+        val remainMs = getRemainingTimerMs()
+        val hasActiveTimer = remainMs > 0L && totalMs > 0L
+
+        if (hasActiveTimer) {
+            val frac = (remainMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+            batteryBarView.updateTimerProgress(true, frac)
+            if (::deckTimerDisplay.isInitialized) {
+                val label = formatDurationMmSs(remainMs)
+                deckTimerDisplay.text = if (endMs > 0L) label else "$label · PAUSE"
+                deckTimerDisplay.setTextColor(palette.accent)
+                deckTimerControls.visibility = View.VISIBLE
+                deckTimerPauseBtn.text = if (endMs > 0L) "Pause" else "Weiter"
+            }
+            // Aktualisiere auch die Header-Meta-Zeile live im Sekundentakt
+            val currentText = metaTextView.text?.toString().orEmpty()
+            val formatted = formatDurationMmSs(remainMs)
+            if (!currentText.contains(formatted)) {
+                updateClockAndPalette(shiftPixels = false)
+            }
+        } else {
+            batteryBarView.updateTimerProgress(false, 0f)
+            if (::deckTimerDisplay.isInitialized) {
+                deckTimerDisplay.text = "Bereit"
+                deckTimerDisplay.setTextColor(UiKit.TEXT_SECONDARY)
+                deckTimerControls.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun formatDurationMmSs(ms: Long): String {
+        val totalSec = ((ms + 999L) / 1000L).coerceAtLeast(0L)
+        val mins = totalSec / 60L
+        val secs = totalSec % 60L
+        return String.format(Locale.getDefault(), "%02d:%02d", mins, secs)
+    }
+
     private fun dp(value: Int): Int = UiKit.dp(this, value)
 
     private sealed class ListRow {
@@ -2981,6 +3440,11 @@ class MainActivity : AppCompatActivity() {
                     tv
                 }
             }
+            view.background = null
+            view.foreground = null
+            view.isSelected = false
+            view.isActivated = false
+            (view as? TextView)?.setCompoundDrawablesWithIntrinsicBounds(null, null, null, null)
             view.rotationX = 0f
             view.translationX = 0f
             view.translationY = 0f

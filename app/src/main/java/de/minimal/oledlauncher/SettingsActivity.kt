@@ -30,7 +30,7 @@ import androidx.core.view.WindowInsetsCompat
 class SettingsActivity : AppCompatActivity() {
 
     private enum class Page(val title: String, val subtitle: String) {
-        HUB("Einstellungen", "OLED LAUNCHER · V6.0"),
+        HUB("Einstellungen", "OLED LAUNCHER · V6.1"),
         AOD("Always-On & Uhr", "UHR · LICHTSTÄRKE · 3D-TROMMEL"),
         DESIGN("Design & Typografie", "FARBEN · SCHRIFT · EFFEKTE"),
         CONTROL("Bedienung & Linkshänder", "EINHAND · MAGNET · GESTEN"),
@@ -365,7 +365,7 @@ class SettingsActivity : AppCompatActivity() {
 
         val handStr = if (prefs.leftHandedMode) "Linkshänder" else "Rechtshänder"
         val sensStr = UiKit.MAGNET_SENSITIVITY_OPTIONS.firstOrNull { it.first == prefs.magnetSensitivity }?.second ?: "Ruhig"
-        val ctrlSummary = "$handStr · Magnet $sensStr · Top 8 ${if (prefs.useDynamicFavorites) "An" else "Aus"}"
+        val ctrlSummary = "$handStr · Luft ${prefs.swipeDeadzoneDp}dp · Magnet $sensStr"
         catCard.addView(createCategoryRow(IconType.HAND, "Bedienung & Gesten", ctrlSummary) {
             renderPage(Page.CONTROL, animate = true)
         })
@@ -496,39 +496,8 @@ class SettingsActivity : AppCompatActivity() {
 
         card.addView(
             createToggleRow(
-                "Pure-AOD automatisch dimmen",
-                "Regelt beim Wisch nach rechts in die große Uhr-Ansicht die Display-Helligkeit stromsparend herunter.",
-                prefs.pureAodAutoDim
-            ) { prefs.pureAodAutoDim = it }
-        )
-        card.addView(createInnerDivider())
-
-        card.addView(
-            createToggleRow(
-                "Wachhalte-Knopf oben links anzeigen",
-                "Kleines Augen-Icon zum Ausschalten der automatischen Bildschirm-Abschaltung (mit 15-%-Akku-Schutz).",
-                prefs.showKeepAwakeButton
-            ) { prefs.showKeepAwakeButton = it }
-        )
-        card.addView(createInnerDivider())
-
-        val (dreamRow, _) = createActionRow(
-            "Bildschirmschoner einrichten (Laden / Sperrbildschirm)",
-            "Öffnet die Android-Bildschirmschoner – wähle dort „OLED Launcher“ für deine AOD-Uhr beim Laden."
-        ) {
-            try {
-                startActivity(Intent(Settings.ACTION_DREAM_SETTINGS))
-            } catch (_: Exception) {
-                startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS))
-            }
-        }
-        card.addView(dreamRow)
-        card.addView(createInnerDivider())
-
-        card.addView(
-            createToggleRow(
-                "Zen-Modus (nur Favoriten im Ruhezustand)",
-                "Blendet die normale A–Z-Liste im Ruhezustand aus, bis du das A–Z-Rad berührst.",
+                "Pure-AOD / Zen-Modus",
+                "Zeigt im Ruhezustand nur Uhr und Favoriten. Die volle Liste erscheint per A–Z-Rad.",
                 prefs.zenMode
             ) { prefs.zenMode = it }
         )
@@ -549,10 +518,23 @@ class SettingsActivity : AppCompatActivity() {
         card.addView(
             createToggleRow(
                 "Akkustand & Instrumentenlinie",
-                "Zeigt Ladestand und hauchdünne Akkulinie unter dem Datum.",
+                "Zeigt Ladestand und hauchdünne Akkulinie unter dem Datum (wird bei laufendem Timer zum Fortschrittsbalken).",
                 prefs.showBattery
             ) { prefs.showBattery = it }
         )
+        card.addView(createInnerDivider())
+
+        val (dreamRow, _) = createActionRow(
+            "Android-Bildschirmschoner (Lademodus)",
+            "Aktiviert „OLED Launcher Uhr“ als nativen Bildschirmschoner beim Laden (DreamService)."
+        ) {
+            try {
+                startActivity(Intent(Settings.ACTION_DREAM_SETTINGS))
+            } catch (_: Exception) {
+                startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS))
+            }
+        }
+        card.addView(dreamRow)
         container.addView(card)
     }
 
@@ -727,6 +709,18 @@ class SettingsActivity : AppCompatActivity() {
         }
         sensBox.addView(sensRow)
         handCard.addView(sensBox)
+        handCard.addView(createInnerDivider())
+
+        handCard.addView(
+            createSliderRow(
+                title = "Swipe-Luft (Deadzone)",
+                subtitle = "Freier Spielraum vor Dämpfung & Einrasten für A–Z-Magnet und Uhr-Swipe (Standard: 34 dp).",
+                min = 20,
+                max = 56,
+                initial = prefs.swipeDeadzoneDp,
+                unit = "dp"
+            ) { prefs.swipeDeadzoneDp = it }
+        )
         handCard.addView(createInnerDivider())
 
         handCard.addView(

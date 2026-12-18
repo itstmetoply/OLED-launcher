@@ -23,28 +23,25 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Nativer Android-Bildschirmschoner im exakten Stil deines OLED-Launchers:
- * Läuft über dem Sperrbildschirm beim Laden auf reinem #000000 mit gedimmter
- * AOD-Helligkeit und minütlichem Pixel-Shift gegen Einbrennen.
+ * Nativer Android-Bildschirmschoner (DreamService) für den Lademodus:
+ * Rein lokales #000000 OLED-Layout mit Uhr, Datum, Akkulinie und Pixel-Shift.
  */
 class OledDreamService : DreamService() {
 
     private lateinit var prefs: LauncherPrefs
-    private lateinit var clockBlock: LinearLayout
-    private lateinit var timeTextView: TextView
-    private lateinit var dotClockView: DotClockView
-    private lateinit var stackedClockView: StackedClockView
-    private lateinit var metaTextView: TextView
-    private lateinit var batteryBarView: BatteryBarView
-    private lateinit var notifTextView: TextView
+    private lateinit var container: LinearLayout
+    private lateinit var stackedClock: StackedClockView
+    private lateinit var dotClock: DotClockView
+    private lateinit var textClock: TextView
+    private lateinit var metaView: TextView
+    private lateinit var batteryBar: BatteryBarView
 
     private var shiftStep: Int = 0
     private var receiverRegistered: Boolean = false
-    private val notifListener: () -> Unit = { updateNotifLine() }
 
     private val tickReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            updateDisplay(shiftPixels = true)
+            updateContent(shiftPixels = true)
         }
     }
 
@@ -55,7 +52,75 @@ class OledDreamService : DreamService() {
         isScreenBright = false
 
         prefs = LauncherPrefs(this)
-        setContentView(buildDreamUi())
+
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+        }
+
+        container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+        }
+
+        stackedClock = StackedClockView(this).apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        }
+
+        dotClock = DotClockView(this).apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        }
+
+        textClock = TextView(this).apply {
+            visibility = View.GONE
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 62f)
+            typeface = UiKit.typefaceFor(this@OledDreamService, 0, bold = false)
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        }
+
+        metaView = TextView(this).apply {
+            setTextColor(UiKit.TEXT_SECONDARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            typeface = UiKit.monoTypeface(this@OledDreamService, bold = false)
+            letterSpacing = 0.12f
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, UiKit.dp(this@OledDreamService, 10), 0, 0)
+        }
+
+        batteryBar = BatteryBarView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = UiKit.dp(this@OledDreamService, 8)
+            }
+        }
+
+        container.addView(stackedClock)
+        container.addView(dotClock)
+        container.addView(textClock)
+        container.addView(metaView)
+        container.addView(batteryBar)
+        root.addView(container)
+        setContentView(root)
     }
 
     override fun onDreamingStarted() {
@@ -75,145 +140,54 @@ class OledDreamService : DreamService() {
             receiverRegistered = true
         } catch (_: Exception) {
         }
-        OledNotificationService.addListener(notifListener)
-        updateDisplay(shiftPixels = false)
+        updateContent(shiftPixels = false)
     }
 
     override fun onDreamingStopped() {
-        OledNotificationService.removeListener(notifListener)
         if (receiverRegistered) {
-            try { unregisterReceiver(tickReceiver) } catch (_: Exception) {}
+            try {
+                unregisterReceiver(tickReceiver)
+            } catch (_: Exception) {
+            }
             receiverRegistered = false
         }
         super.onDreamingStopped()
     }
 
-    private fun buildDreamUi(): View {
-        val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK)
-        }
-
-        clockBlock = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER
-            )
-        }
-
-        timeTextView = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 76f)
-            typeface = UiKit.typefaceFor(this@OledDreamService, 0, bold = false)
-            letterSpacing = -0.035f
-            gravity = Gravity.CENTER_HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { gravity = Gravity.CENTER_HORIZONTAL }
-        }
-
-        dotClockView = DotClockView(this).apply {
-            setCompactScale(1.18f)
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { gravity = Gravity.CENTER_HORIZONTAL }
-        }
-
-        stackedClockView = StackedClockView(this).apply {
-            setCompactScale(1.22f)
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { gravity = Gravity.CENTER_HORIZONTAL }
-        }
-
-        metaTextView = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = UiKit.monoTypeface(this@OledDreamService, bold = false)
-            letterSpacing = 0.14f
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(UiKit.dp(this@OledDreamService, 16), UiKit.dp(this@OledDreamService, 12), UiKit.dp(this@OledDreamService, 16), 0)
-        }
-
-        batteryBarView = BatteryBarView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                topMargin = UiKit.dp(this@OledDreamService, 8)
-            }
-        }
-
-        notifTextView = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = UiKit.monoTypeface(this@OledDreamService, bold = false)
-            letterSpacing = 0.08f
-            gravity = Gravity.CENTER_HORIZONTAL
-            visibility = View.GONE
-            setPadding(UiKit.dp(this@OledDreamService, 20), UiKit.dp(this@OledDreamService, 16), UiKit.dp(this@OledDreamService, 20), 0)
-        }
-
-        clockBlock.addView(timeTextView)
-        clockBlock.addView(dotClockView)
-        clockBlock.addView(stackedClockView)
-        clockBlock.addView(metaTextView)
-        clockBlock.addView(batteryBarView)
-        clockBlock.addView(notifTextView)
-        root.addView(clockBlock)
-        return root
-    }
-
-    private fun updateDisplay(shiftPixels: Boolean) {
+    private fun updateContent(shiftPixels: Boolean) {
+        if (!::prefs.isInitialized || !::container.isInitialized) return
         val isNight = prefs.isNightEffective()
-        val pal = UiKit.resolvePalette(prefs, isNight, isEco = true)
-
-        dotClockView.setColors(pal.clockPrimary, pal.accent, if (isNight) Color.parseColor("#160404") else Color.parseColor("#0D0D0D"))
-        stackedClockView.setColors(pal.clockPrimary, pal.clockSecondary, pal.accent)
-        timeTextView.setTextColor(pal.clockPrimary)
-        metaTextView.setTextColor(pal.metaText)
-        notifTextView.setTextColor(pal.anchorText)
-        batteryBarView.setStyle(pal.accent, isNight)
-        batteryBarView.visibility = if (prefs.showBattery) View.VISIBLE else View.GONE
-
-        when (prefs.clockStyle) {
-            3 -> {
-                stackedClockView.visibility = View.VISIBLE
-                dotClockView.visibility = View.GONE
-                timeTextView.visibility = View.GONE
-            }
-            1 -> {
-                stackedClockView.visibility = View.GONE
-                dotClockView.visibility = View.VISIBLE
-                timeTextView.visibility = View.GONE
-            }
-            2 -> {
-                stackedClockView.visibility = View.GONE
-                dotClockView.visibility = View.GONE
-                timeTextView.visibility = View.VISIBLE
-                timeTextView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 44f)
-                timeTextView.typeface = UiKit.monoTypeface(this, bold = true)
-            }
-            else -> {
-                stackedClockView.visibility = View.GONE
-                dotClockView.visibility = View.GONE
-                timeTextView.visibility = View.VISIBLE
-                timeTextView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 76f)
-                timeTextView.typeface = UiKit.typefaceFor(this, 0, bold = false)
-            }
-        }
+        val palette = UiKit.resolvePalette(prefs, isNight, isEco = true)
 
         val now = Date()
         val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(now)
-        timeTextView.text = timeStr
-        dotClockView.setTime(timeStr)
-        stackedClockView.setTime(timeStr)
+        stackedClock.setTime(timeStr)
+        dotClock.setTime(timeStr)
+        textClock.text = timeStr
+
+        stackedClock.setColors(palette.clockPrimary, palette.clockSecondary, palette.accent)
+        dotClock.setColors(palette.clockPrimary, palette.accent)
+        textClock.setTextColor(palette.clockPrimary)
+        metaView.setTextColor(palette.metaText)
+        batteryBar.setStyle(palette.accent, isNight)
+
+        when (prefs.clockStyle) {
+            3 -> {
+                stackedClock.visibility = View.VISIBLE
+                dotClock.visibility = View.GONE
+                textClock.visibility = View.GONE
+            }
+            1 -> {
+                stackedClock.visibility = View.GONE
+                dotClock.visibility = View.VISIBLE
+                textClock.visibility = View.GONE
+            }
+            else -> {
+                stackedClock.visibility = View.GONE
+                dotClock.visibility = View.GONE
+                textClock.visibility = View.VISIBLE
+            }
+        }
 
         val locale = Locale.getDefault()
         val dayName = SimpleDateFormat("EEE", locale).format(now).replace(".", "").uppercase(locale)
@@ -225,46 +199,21 @@ class OledDreamService : DreamService() {
         val level = batIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = batIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
         val status = batIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-        if (prefs.showBattery && level >= 0 && scale > 0) {
+        if (level >= 0 && scale > 0) {
             val pct = (level * 100) / scale
             val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
                 status == BatteryManager.BATTERY_STATUS_FULL
-            batteryBarView.updateBattery(pct, charging)
+            batteryBar.updateBattery(pct, charging)
             parts.add(if (charging) "⚡$pct%" else "$pct%")
         }
-        metaTextView.text = parts.joinToString("  ·  ")
+        metaView.text = parts.joinToString("  ·  ")
 
-        updateNotifLine()
-
-        if (shiftPixels && prefs.pixelShiftEnabled) {
-            shiftStep = (shiftStep + 1) % 8
-            val angle = shiftStep * (PI / 4.0)
-            val radius = UiKit.dpF(this, 3.0f)
-            clockBlock.translationX = (cos(angle) * radius).toFloat()
-            clockBlock.translationY = (sin(angle) * radius).toFloat()
+        if (shiftPixels) {
+            shiftStep = (shiftStep + 1) % 12
+            val angle = shiftStep * (2.0 * PI / 12.0)
+            val radius = UiKit.dpF(this, 8f)
+            container.translationX = (cos(angle) * radius).toFloat()
+            container.translationY = (sin(angle) * radius).toFloat()
         }
-    }
-
-    private fun updateNotifLine() {
-        if (!::notifTextView.isInitialized) return
-        if (!prefs.notifEnabled || !OledNotificationService.isAccessEnabled(this)) {
-            notifTextView.visibility = View.GONE
-            return
-        }
-        val visible = OledNotificationService.getActiveNotifications()
-            .filter { prefs.shouldShowNotification(it, prefs.isFocusEffective()) }
-        if (visible.isEmpty()) {
-            notifTextView.visibility = View.GONE
-            return
-        }
-        val grouped = linkedMapOf<String, Int>()
-        for (item in visible) {
-            grouped[item.appLabel] = (grouped[item.appLabel] ?: 0) + 1
-        }
-        val summary = grouped.entries.take(3).joinToString("  ·  ") { (name, count) ->
-            if (count > 1) "$name $count" else name
-        }
-        notifTextView.text = summary
-        notifTextView.visibility = View.VISIBLE
     }
 }

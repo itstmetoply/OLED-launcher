@@ -458,12 +458,12 @@ object UiKit {
 
 enum class IconType {
     SEARCH, SETTINGS, BACK, CLOSE, STAR, STAR_FILLED, EDIT, HIDE, INFO, TRASH, CHEVRON, HOME, PAUSE, FOCUS,
-    CLOCK, PALETTE, HAND, BELL, MOON, APPS, EYE_OPEN, EYE_OFF
+    CLOCK, PALETTE, HAND, BELL, MOON, APPS, EYE, FLASH
 }
 
 class LineIconView(
     context: Context,
-    private var icon: IconType,
+    private val icon: IconType,
     tint: Int = Color.WHITE,
     private val sizeDp: Int = 20
 ) : View(context) {
@@ -488,13 +488,6 @@ class LineIconView(
         strokePaint.color = color
         fillPaint.color = color
         invalidate()
-    }
-
-    fun setIcon(newIcon: IconType) {
-        if (icon != newIcon) {
-            icon = newIcon
-            invalidate()
-        }
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -660,16 +653,21 @@ class LineIconView(
                 canvas.drawCircle(w * 0.30f, h * 0.68f, r, fillPaint)
                 canvas.drawCircle(w * 0.70f, h * 0.68f, r, fillPaint)
             }
-            IconType.EYE_OPEN -> {
+            IconType.EYE -> {
                 rect.set(w * 0.14f, h * 0.30f, w * 0.86f, h * 0.70f)
                 canvas.drawOval(rect, strokePaint)
-                canvas.drawCircle(w * 0.50f, h * 0.50f, w * 0.12f, fillPaint)
+                canvas.drawCircle(w * 0.50f, h * 0.50f, w * 0.10f, fillPaint)
             }
-            IconType.EYE_OFF -> {
-                rect.set(w * 0.14f, h * 0.30f, w * 0.86f, h * 0.70f)
-                canvas.drawOval(rect, strokePaint)
-                canvas.drawCircle(w * 0.50f, h * 0.50f, w * 0.07f, strokePaint)
-                canvas.drawLine(w * 0.22f, h * 0.78f, w * 0.78f, h * 0.22f, strokePaint)
+            IconType.FLASH -> {
+                path.reset()
+                path.moveTo(w * 0.56f, h * 0.16f)
+                path.lineTo(w * 0.28f, h * 0.54f)
+                path.lineTo(w * 0.50f, h * 0.54f)
+                path.lineTo(w * 0.44f, h * 0.84f)
+                path.lineTo(w * 0.72f, h * 0.46f)
+                path.lineTo(w * 0.50f, h * 0.46f)
+                path.close()
+                canvas.drawPath(path, strokePaint)
             }
         }
     }

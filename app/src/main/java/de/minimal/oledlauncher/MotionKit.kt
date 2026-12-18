@@ -66,6 +66,64 @@ object MotionKit {
 
     private var torchEnabled: Boolean = false
 
+    val isFlashlightOn: Boolean get() = torchEnabled
+
+    /**
+     * 3-Phasen-Kurve für Swipes & Magnet-Zug:
+     *  1. Deadzone („Luft“): 0..deadzonePx -> 0 Reaktion, kein Haken.
+     *  2. Progressive Dämpfung: deadzonePx..snapPx -> weich ansteigender Rubber-Band-Widerstand.
+     *  3. Klarer Einrastpunkt: >= snapPx -> sauberer Snap (1 definierter Haptik-Tick).
+     */
+    data class CurveResult(
+        val phase: Int,          // 0 = Deadzone, 1 = Damping, 2 = Snapped
+        val progress: Float,     // 0f..1f linear nach Deadzone
+        val dampedProgress: Float, // 0f..1f progressiv gedämpft (Rubber-Band)
+        val dampedOffsetPx: Float, // weicher visueller Versatz in px
+        val snapped: Boolean
+    )
+
+    fun evaluateThreePhaseCurve(
+        rawDistancePx: Float,
+        deadzonePx: Float,
+        snapDistancePx: Float,
+        maxVisualTravelPx: Float = snapDistancePx * 0.72f
+    ): CurveResult {
+        val dz = deadzonePx.coerceAtLeast(1f)
+        val snap = snapDistancePx.coerceAtLeast(dz + 24f)
+        if (rawDistancePx <= dz) {
+            return CurveResult(
+                phase = 0,
+                progress = 0f,
+                dampedProgress = 0f,
+                dampedOffsetPx = 0f,
+                snapped = false
+            )
+        }
+        val activeSpan = (snap - dz).coerceAtLeast(1f)
+        val pastDz = rawDistancePx - dz
+        val linearT = (pastDz / activeSpan).coerceIn(0f, 1f)
+        // Weicher progressiver Rubber-Band-Anstieg (sanfter Einstieg nach der Luft, spürbarer Widerstand vor dem Snap)
+        val smoothStart = linearT * linearT * (3f - 2f * linearT)
+        val rubberNorm = (1.0 - kotlin.math.exp((-2.35f * smoothStart).toDouble())).toFloat() /
+            (1.0 - kotlin.math.exp(-2.35)).toFloat()
+        val overshoot = (pastDz - activeSpan).coerceAtLeast(0f)
+        val overshootRubber = if (overshoot > 0f) {
+            val lim = maxVisualTravelPx * 0.28f
+            (lim * (1.0 - kotlin.math.exp((-overshoot / (lim * 2.2f)).toDouble()))).toFloat()
+        } else {
+            0f
+        }
+        val snapped = rawDistancePx >= snap
+        val visualOffset = (rubberNorm * maxVisualTravelPx) + overshootRubber
+        return CurveResult(
+            phase = if (snapped) 2 else 1,
+            progress = linearT,
+            dampedProgress = rubberNorm.coerceIn(0f, 1f),
+            dampedOffsetPx = visualOffset,
+            snapped = snapped
+        )
+    }
+
     fun toggleFlashlight(context: Context): Boolean? {
         return try {
             val cm = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return null

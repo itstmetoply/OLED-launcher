@@ -65,6 +65,37 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getInt(KEY_MAGNET_SENSITIVITY, 0).coerceIn(0, 2)
         set(value) = prefs.edit().putInt(KEY_MAGNET_SENSITIVITY, value.coerceIn(0, 2)).apply()
 
+    // Deadzone („Luft“) in dp bevor Dämpfung & Einrasten beginnen (Standard: 34 dp)
+    var swipeDeadzoneDp: Int
+        get() = prefs.getInt(KEY_SWIPE_DEADZONE_DP, 34).coerceIn(20, 56)
+        set(value) = prefs.edit().putInt(KEY_SWIPE_DEADZONE_DP, value.coerceIn(20, 56)).apply()
+
+    // Fokus-Deck: Lokales Offline-Notizfeld
+    var quickNote: String
+        get() = prefs.getString(KEY_QUICK_NOTE, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_QUICK_NOTE, value).apply()
+
+    // Fokus-Deck: Lokaler 1-Tap-Timer (überlebt App-Wechsel)
+    var timerEndEpochMs: Long
+        get() = prefs.getLong(KEY_TIMER_END_MS, 0L)
+        set(value) = prefs.edit().putLong(KEY_TIMER_END_MS, value).apply()
+
+    var timerTotalMs: Long
+        get() = prefs.getLong(KEY_TIMER_TOTAL_MS, 0L)
+        set(value) = prefs.edit().putLong(KEY_TIMER_TOTAL_MS, value).apply()
+
+    var timerPausedRemainMs: Long
+        get() = prefs.getLong(KEY_TIMER_PAUSED_REMAIN_MS, 0L)
+        set(value) = prefs.edit().putLong(KEY_TIMER_PAUSED_REMAIN_MS, value).apply()
+
+    fun clearTimer() {
+        prefs.edit()
+            .putLong(KEY_TIMER_END_MS, 0L)
+            .putLong(KEY_TIMER_TOTAL_MS, 0L)
+            .putLong(KEY_TIMER_PAUSED_REMAIN_MS, 0L)
+            .apply()
+    }
+
     var touchGlowEnabled: Boolean
         get() = prefs.getBoolean(KEY_TOUCH_GLOW, false)
         set(value) = prefs.edit().putBoolean(KEY_TOUCH_GLOW, value).apply()
@@ -142,22 +173,9 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getString(KEY_SWIPE_LEFT, null)
         set(value) = prefs.edit().putString(KEY_SWIPE_LEFT, value).apply()
 
-    // Ab v6.0 standardmäßig Pure-Always-On Ansicht beim Wisch nach rechts
     var swipeRightAction: String?
-        get() = if (prefs.contains(KEY_SWIPE_RIGHT_V6)) {
-            prefs.getString(KEY_SWIPE_RIGHT_V6, null)
-        } else {
-            ACTION_PURE_AOD
-        }
-        set(value) = prefs.edit().putString(KEY_SWIPE_RIGHT_V6, value).apply()
-
-    var pureAodAutoDim: Boolean
-        get() = prefs.getBoolean(KEY_PURE_AOD_DIM, true)
-        set(value) = prefs.edit().putBoolean(KEY_PURE_AOD_DIM, value).apply()
-
-    var showKeepAwakeButton: Boolean
-        get() = prefs.getBoolean(KEY_SHOW_KEEP_AWAKE, true)
-        set(value) = prefs.edit().putBoolean(KEY_SHOW_KEEP_AWAKE, value).apply()
+        get() = prefs.getString(KEY_SWIPE_RIGHT, null)
+        set(value) = prefs.edit().putString(KEY_SWIPE_RIGHT, value).apply()
 
     var clockDoubleTapAction: String?
         get() = prefs.getString(KEY_CLOCK_DOUBLE_TAP, ACTION_CYCLE_MODE)
@@ -418,6 +436,8 @@ class LauncherPrefs(context: Context) {
         root.put("centerAlign", centerAlign)
         root.put("leftHandedMode", leftHandedMode)
         root.put("magnetSensitivity", magnetSensitivity)
+        root.put("swipeDeadzoneDp", swipeDeadzoneDp)
+        root.put("quickNote", quickNote)
         root.put("touchGlowEnabled", touchGlowEnabled)
         root.put("blurEnabled", blurEnabled)
         root.put("hapticFeedback", hapticFeedback)
@@ -437,8 +457,6 @@ class LauncherPrefs(context: Context) {
         root.put("dailyAnchor", dailyAnchor)
         root.put("swipeLeftAction", swipeLeftAction ?: JSONObject.NULL)
         root.put("swipeRightAction", swipeRightAction ?: JSONObject.NULL)
-        root.put("pureAodAutoDim", pureAodAutoDim)
-        root.put("showKeepAwakeButton", showKeepAwakeButton)
         root.put("clockDoubleTapAction", clockDoubleTapAction ?: JSONObject.NULL)
 
         root.put("favorites", JSONArray(getFavorites()))
@@ -494,6 +512,8 @@ class LauncherPrefs(context: Context) {
             if (root.has("centerAlign")) editor.putBoolean(KEY_CENTER_ALIGN, root.getBoolean("centerAlign"))
             if (root.has("leftHandedMode")) editor.putBoolean(KEY_LEFT_HANDED, root.getBoolean("leftHandedMode"))
             if (root.has("magnetSensitivity")) editor.putInt(KEY_MAGNET_SENSITIVITY, root.getInt("magnetSensitivity").coerceIn(0, 2))
+            if (root.has("swipeDeadzoneDp")) editor.putInt(KEY_SWIPE_DEADZONE_DP, root.getInt("swipeDeadzoneDp").coerceIn(20, 56))
+            if (root.has("quickNote")) editor.putString(KEY_QUICK_NOTE, root.getString("quickNote"))
             if (root.has("touchGlowEnabled")) editor.putBoolean(KEY_TOUCH_GLOW, root.getBoolean("touchGlowEnabled"))
             if (root.has("blurEnabled")) editor.putBoolean(KEY_BLUR_ENABLED, root.getBoolean("blurEnabled"))
             if (root.has("hapticFeedback")) editor.putBoolean(KEY_HAPTIC, root.getBoolean("hapticFeedback"))
@@ -516,9 +536,7 @@ class LauncherPrefs(context: Context) {
                 if (!root.has(name) || root.isNull(name)) null else root.optString(name, null)
 
             if (root.has("swipeLeftAction")) editor.putString(KEY_SWIPE_LEFT, optNullable("swipeLeftAction"))
-            if (root.has("swipeRightAction")) editor.putString(KEY_SWIPE_RIGHT_V6, optNullable("swipeRightAction"))
-            if (root.has("pureAodAutoDim")) editor.putBoolean(KEY_PURE_AOD_DIM, root.getBoolean("pureAodAutoDim"))
-            if (root.has("showKeepAwakeButton")) editor.putBoolean(KEY_SHOW_KEEP_AWAKE, root.getBoolean("showKeepAwakeButton"))
+            if (root.has("swipeRightAction")) editor.putString(KEY_SWIPE_RIGHT, optNullable("swipeRightAction"))
             if (root.has("clockDoubleTapAction")) editor.putString(KEY_CLOCK_DOUBLE_TAP, optNullable("clockDoubleTapAction"))
 
             fun readArray(name: String): List<String> {
@@ -574,13 +592,13 @@ class LauncherPrefs(context: Context) {
         const val ACTION_FLASHLIGHT = "__action_flashlight__"
         const val ACTION_CYCLE_MODE = "__action_cycle_mode__"
         const val ACTION_SEARCH = "__action_search__"
-        const val ACTION_PURE_AOD = "__action_pure_aod__"
+        const val ACTION_FOCUS_DECK = "__action_focus_deck__"
 
         val BUILTIN_ACTIONS: List<Pair<String, String>> = listOf(
-            ACTION_PURE_AOD to "Aktion: Pure Always-On Ansicht",
             ACTION_FLASHLIGHT to "Aktion: Taschenlampe an/aus",
             ACTION_CYCLE_MODE to "Aktion: Modus wechseln (Alltag / Fokus / Nacht)",
-            ACTION_SEARCH to "Aktion: App-Suche öffnen"
+            ACTION_SEARCH to "Aktion: App-Suche öffnen",
+            ACTION_FOCUS_DECK to "Aktion: Fokus- & Utility-Deck öffnen"
         )
 
         fun actionLabel(key: String?): String? =
@@ -614,9 +632,7 @@ class LauncherPrefs(context: Context) {
         private const val KEY_PAUSE_SECONDS = "pause_seconds"
         private const val KEY_DAILY_ANCHOR = "daily_anchor"
         private const val KEY_SWIPE_LEFT = "swipe_left_app"
-        private const val KEY_SWIPE_RIGHT_V6 = "swipe_right_action_v6"
-        private const val KEY_PURE_AOD_DIM = "pure_aod_auto_dim"
-        private const val KEY_SHOW_KEEP_AWAKE = "show_keep_awake_btn"
+        private const val KEY_SWIPE_RIGHT = "swipe_right_app"
         private const val KEY_CLOCK_DOUBLE_TAP = "clock_double_tap_action"
         private const val KEY_ASKED_DEFAULT = "asked_default_launcher"
         private const val KEY_FAVORITES = "favorites_ordered"
@@ -638,5 +654,10 @@ class LauncherPrefs(context: Context) {
         private const val KEY_HIDE_NAV_BAR = "hide_nav_bar"
         private const val KEY_NOTIF_DOT_APPS = "notif_dot_on_apps"
         private const val KEY_MAGNET_SENSITIVITY = "magnet_sensitivity"
+        private const val KEY_SWIPE_DEADZONE_DP = "swipe_deadzone_dp"
+        private const val KEY_QUICK_NOTE = "focus_quick_note"
+        private const val KEY_TIMER_END_MS = "focus_timer_end_ms"
+        private const val KEY_TIMER_TOTAL_MS = "focus_timer_total_ms"
+        private const val KEY_TIMER_PAUSED_REMAIN_MS = "focus_timer_paused_remain_ms"
     }
 }

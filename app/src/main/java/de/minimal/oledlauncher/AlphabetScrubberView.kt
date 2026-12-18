@@ -32,8 +32,10 @@ class AlphabetScrubberView @JvmOverloads constructor(
     private var isScrubbing: Boolean = false
     private var isMagnetActive: Boolean = false
     private var scrubFrozenForPull: Boolean = false
-    private var prevMoveX: Float = 0f
-    private var prevMoveY: Float = 0f
+    private var touchDownScreenX: Float = 0f
+    private var filteredY: Float = 0f
+    private var deadzoneDp: Float = 34f
+    private val snapDistanceDp: Float = 112f
     private var leftHanded: Boolean = false
     private var curved3d: Boolean = true
 
@@ -57,11 +59,11 @@ class AlphabetScrubberView @JvmOverloads constructor(
     private val baseTextPx = spToPx(11.4f)
     private val maxTextPx = spToPx(25f)
 
-    // Vertikale Auswahl friert beim Rüberziehen Richtung Magnet früh ein, damit der Daumen-Bogen nichts verstellt
-    private val scrubFreezeFraction = 0.19f
-    private val scrubUnfreezeFraction = 0.13f
-    private val magnetEnterFraction = 0.33f
-    private val magnetExitFraction = 0.23f
+    // 3-Phasen-Kurve (dp-basiert):
+    // 1) Deadzone („Luft“, Standard 34 dp): volle freie vertikale Auswahl, 0 Dämpfung, kein Haken.
+    // 2) Progressive Rubber-Band-Dämpfung (deadzoneDp .. snapDistanceDp): weich ansteigender Widerstand.
+    // 3) Klarer Einrastpunkt (~112 dp): 1 sauberer Haptik-Tick; beim früheren Loslassen weiches Zurückfedern.
+    private val magnetExitOffsetDp = 24f
 
     var onSectionSelected: ((sectionChar: Char, fingerY: Float) -> Unit)? = null
     var onSectionPositionChanged: ((sectionChar: Char, subFraction: Float, fingerY: Float, isNewSection: Boolean) -> Unit)? = null
@@ -148,6 +150,10 @@ class AlphabetScrubberView @JvmOverloads constructor(
             curved3d = enabled
             invalidate()
         }
+    }
+
+    fun setDeadzoneDp(dpValue: Int) {
+        deadzoneDp = dpValue.coerceIn(20, 56).toFloat()
     }
 
     fun setSections(newSections: List<Char>) {
@@ -283,8 +289,9 @@ class AlphabetScrubberView @JvmOverloads constructor(
 
         val containerW = containerWidthPx().coerceAtLeast(1f)
         val fingerScreenX = (left + event.x).coerceIn(0f, containerW)
-        val inwardDist = if (leftHanded) fingerScreenX else (containerW - fingerScreenX)
-        val inwardFraction = (inwardDist / containerW).coerceIn(0f, 1f)
+        val deadzonePx = UiKit.dpF(context, deadzoneDp)
+        val snapPx = UiKit.dpF(context, snapDistanceDp).coerceAtLeast(deadzonePx + UiKit.dpF(context, 48f))
+        val exitSnapPx = (snapPx - UiKit.dpF(context, magnetExitOffsetDp)).coerceAtLeast(deadzonePx + UiKit.dpF(context, 14f))
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -298,12 +305,12 @@ class AlphabetScrubberView @JvmOverloads constructor(
                 isScrubbing = true
                 isMagnetActive = false
                 scrubFrozenForPull = false
-                prevMoveX = fingerScreenX
-                prevMoveY = event.y
+                touchDownScreenX = fingerScreenX
+                filteredY = event.y
                 parent?.requestDisallowInterceptTouchEvent(true)
                 touchYSpring.snapTo(event.y)
                 touchXSpring.snapTo(fingerScreenX)
-                proximitySpring.snapTo(inwardFraction)
+                proximitySpring.snapTo(0f)
                 waveSpring.target = 1f
                 magnetSpring.target = 0f
                 onScrubStateChanged?.invoke(true, false)
@@ -314,47 +321,55 @@ class AlphabetScrubberView @JvmOverloads constructor(
             MotionEvent.ACTION_MOVE -> {
                 if (!isScrubbing) return false
                 touchXSpring.target = fingerScreenX
-                proximitySpring.target = inwardFraction
 
-                val dxRaw = fingerScreenX - prevMoveX
-                val dxInward = if (leftHanded) dxRaw else -dxRaw
-                val dyRaw = event.y - prevMoveY
-                val absDy = abs(dyRaw)
-                val stepDist = abs(dxRaw) + absDy
-                if (stepDist >= UiKit.dpF(context, 1.8f)) {
-                    prevMoveX = fingerScreenX
-                    prevMoveY = event.y
+                // Einwärts-Zug immer relativ zum Startpunkt messen -> echte volle Deadzone („Luft“)
+                val pullFromDownPx = if (leftHanded) {
+                    (fingerScreenX - touchDownScreenX).coerceAtLeast(0f)
+                } else {
+                    (touchDownScreenX - fingerScreenX).coerceAtLeast(0f)
                 }
+                val curve = MotionKit.evaluateThreePhaseCurve(
+                    rawDistancePx = pullFromDownPx,
+                    deadzonePx = deadzonePx,
+                    snapDistancePx = snapPx
+                )
 
-                if (!isMagnetActive && inwardFraction >= magnetEnterFraction) {
+                // Erst nach der Deadzone baut sich progressiv Spannung (proximity) auf
+                proximitySpring.target = if (curve.phase == 0) 0f else curve.dampedProgress
+
+                if (!isMagnetActive && curve.snapped) {
                     isMagnetActive = true
                     scrubFrozenForPull = true
                     touchYSpring.snapTo(event.y)
                     magnetSpring.target = 1f
                     onMagnetModeChanged?.invoke(true)
-                } else if (isMagnetActive && inwardFraction <= magnetExitFraction) {
+                } else if (isMagnetActive && pullFromDownPx <= exitSnapPx) {
                     isMagnetActive = false
-                    scrubFrozenForPull = inwardFraction > scrubUnfreezeFraction
+                    scrubFrozenForPull = false
+                    filteredY = event.y
                     magnetSpring.target = 0f
                     onMagnetModeChanged?.invoke(false)
                 }
 
                 if (!isMagnetActive) {
-                    if (!scrubFrozenForPull) {
-                        val movingInwardHorizontally =
-                            inwardFraction >= 0.11f &&
-                                dxInward > UiKit.dpF(context, 2.2f) &&
-                                dxInward > absDy * 1.12f
-                        if (inwardFraction >= scrubFreezeFraction || movingInwardHorizontally) {
-                            scrubFrozenForPull = true
+                    when (curve.phase) {
+                        0 -> {
+                            // Phase 1: Pure „Luft“ – absolut direktes, ungedämpftes Scrubbing
+                            scrubFrozenForPull = false
+                            filteredY = event.y
+                            touchYSpring.target = event.y
+                            handleTouchY(event.y)
                         }
-                    } else if (inwardFraction <= scrubUnfreezeFraction && absDy > UiKit.dpF(context, 2.5f)) {
-                        scrubFrozenForPull = false
-                    }
-
-                    if (!scrubFrozenForPull) {
-                        touchYSpring.target = event.y
-                        handleTouchY(event.y)
+                        else -> {
+                            // Phase 2: Progressive Rubber-Band-Dämpfung auf Y statt abruptem Blockieren
+                            val yFollowFactor = (1f - curve.dampedProgress * 0.88f).coerceIn(0.08f, 1f)
+                            filteredY += (event.y - filteredY) * yFollowFactor
+                            touchYSpring.target = filteredY
+                            // Erst ganz kurz vor dem Snap (ab ~72% gedämpftem Widerstand) Y sanft einfrieren
+                            if (curve.dampedProgress < 0.72f) {
+                                handleTouchY(filteredY)
+                            }
+                        }
                     }
                 } else {
                     touchYSpring.target = event.y
@@ -364,6 +379,7 @@ class AlphabetScrubberView @JvmOverloads constructor(
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (!isScrubbing) return false
+                // Nur bei echtem Einrasten starten; früheres Loslassen federt sauber zurück
                 val shouldLaunch = (event.actionMasked == MotionEvent.ACTION_UP) && isMagnetActive
                 isScrubbing = false
                 isMagnetActive = false

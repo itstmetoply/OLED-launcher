@@ -245,6 +245,8 @@ class BatteryBarView(context: Context) : View(context) {
     private var charging: Boolean = false
     private var accentColor: Int = Color.WHITE
     private var nightMode: Boolean = false
+    private var timerActive: Boolean = false
+    private var timerProgress: Float = 0f
 
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#141414")
@@ -266,6 +268,16 @@ class BatteryBarView(context: Context) : View(context) {
         invalidate()
     }
 
+    fun updateTimerProgress(active: Boolean, remainingFraction: Float) {
+        val clamped = remainingFraction.coerceIn(0f, 1f)
+        if (timerActive != active || kotlin.math.abs(timerProgress - clamped) > 0.002f) {
+            timerActive = active
+            timerProgress = clamped
+            updateFillColor()
+            invalidate()
+        }
+    }
+
     fun setStyle(accent: Int, isNight: Boolean) {
         accentColor = accent
         nightMode = isNight
@@ -276,6 +288,7 @@ class BatteryBarView(context: Context) : View(context) {
 
     private fun updateFillColor() {
         fillPaint.color = when {
+            timerActive -> accentColor
             nightMode -> Color.parseColor("#7A1A1A")
             percent <= 15 && !charging -> Color.parseColor("#FF453A")
             percent <= 25 && !charging -> Color.parseColor("#FFB300")
@@ -295,8 +308,11 @@ class BatteryBarView(context: Context) : View(context) {
         trackRect.set(0f, 0f, w, h)
         canvas.drawRoundRect(trackRect, r, r, trackPaint)
 
-        val fillW = (w * (percent / 100f)).coerceAtLeast(h)
-        fillRect.set(0f, 0f, fillW, h)
-        canvas.drawRoundRect(fillRect, r, r, fillPaint)
+        val ratio = if (timerActive) timerProgress else (percent / 100f)
+        val fillW = (w * ratio).coerceIn(if (ratio > 0f) h else 0f, w)
+        if (fillW > 0f) {
+            fillRect.set(0f, 0f, fillW, h)
+            canvas.drawRoundRect(fillRect, r, r, fillPaint)
+        }
     }
 }
