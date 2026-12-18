@@ -95,6 +95,9 @@ class MainActivity : AppCompatActivity() {
     private var allAppsIncludingHidden: List<AppEntry> = emptyList()
     private val rows = mutableListOf<ListRow>()
     private val sectionPositions = mutableMapOf<Char, Int>()
+    private val sectionAppPositions = mutableMapOf<Char, MutableList<Int>>()
+    private var lastScrubbedAdapterPos: Int = -1
+    private var lastScrubHapticMs: Long = 0L
     private var currentQuery: String = ""
     private var zenDrawerOpen: Boolean = false
 
@@ -212,16 +215,26 @@ class MainActivity : AppCompatActivity() {
         activeMagnetAmt = 0f
         activeProximity = 0f
         activeMagnetLocked = false
+        lastScrubbedAdapterPos = -1
         rowSuctionMap.clear()
         clearAllRowBlurs()
         setClockDepthBlur(0f)
+        MotionKit.clearBlur(mainColumn)
+        scrubberView.resetGesture()
+        letterLoupeView.alpha = 0f
+        letterLoupeView.visibility = View.GONE
+        syncImeAndScrubberVisibility()
+
+        OledNotificationService.addListener(notifListener)
+        OledNotificationService.forceRefresh(this)
         updateClockAndPalette(shiftPixels = false)
+        updateNotificationSummary()
         reloadApps()
 
-        mainColumn.alpha = 0.88f
+        mainColumn.alpha = 0.90f
         mainColumn.animate()
             .alpha(1f)
-            .setDuration(150L)
+            .setDuration(140L)
             .setInterpolator(DecelerateInterpolator())
             .start()
     }
@@ -230,12 +243,27 @@ class MainActivity : AppCompatActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && ::prefs.isInitialized) {
             UiKit.applyOledSystemBars(this, prefs.hideStatusBar, prefs.hideNavBar, adjustNothing = true)
+            syncImeAndScrubberVisibility()
+            applyListTransforms()
         }
     }
 
     override fun onPause() {
         super.onPause()
         OledNotificationService.removeListener(notifListener)
+        if (::scrubberView.isInitialized) scrubberView.resetGesture()
+        if (::letterLoupeView.isInitialized) {
+            letterLoupeView.alpha = 0f
+            letterLoupeView.visibility = View.GONE
+        }
+        activeWaveAmt = 0f
+        activeMagnetAmt = 0f
+        activeProximity = 0f
+        activeMagnetLocked = false
+        lastScrubbedAdapterPos = -1
+        clearAllRowBlurs()
+        setClockDepthBlur(0f)
+        if (::mainColumn.isInitialized) MotionKit.clearBlur(mainColumn)
     }
 
     override fun onDestroy() {
@@ -320,6 +348,7 @@ class MainActivity : AppCompatActivity() {
             clockContainer.translationX = 0f
             clockContainer.translationY = 0f
         }
+        updateNotificationSummary()
     }
 
     private fun applyVisualPreferences(isNight: Boolean, isEco: Boolean) {
@@ -537,9 +566,9 @@ class MainActivity : AppCompatActivity() {
         clockContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(12), dp(12), dp(12), dp(6))
+            setPadding(dp(8), dp(12), dp(8), dp(6))
             layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER_HORIZONTAL
             )
@@ -568,10 +597,26 @@ class MainActivity : AppCompatActivity() {
             typeface = UiKit.typefaceFor(this@MainActivity, 0, bold = false)
             letterSpacing = -0.035f
             gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { gravity = Gravity.CENTER_HORIZONTAL }
         }
 
-        dotClockView = DotClockView(this).apply { visibility = View.GONE }
-        stackedClockView = StackedClockView(this).apply { visibility = View.GONE }
+        dotClockView = DotClockView(this).apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        }
+        stackedClockView = StackedClockView(this).apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        }
 
         metaTextView = TextView(this).apply {
             setTextColor(UiKit.TEXT_SECONDARY)
@@ -579,9 +624,12 @@ class MainActivity : AppCompatActivity() {
             typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
             letterSpacing = 0.12f
             isSingleLine = true
-            minWidth = dp(220)
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, dp(8), 0, 0)
+            setPadding(dp(12), dp(8), dp(12), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
             setOnClickListener { showAnchorSheet() }
         }
 
@@ -614,7 +662,11 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             visibility = View.GONE
-            setPadding(dp(8), dp(8), dp(8), dp(2))
+            setPadding(dp(12), dp(8), dp(12), dp(2))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         }
 
         clockContainer.addView(batteryBarView)
@@ -823,24 +875,32 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 Gravity.END
             )
-            onSectionSelected = { ch, fingerY ->
+            onSectionPositionChanged = { ch, subFraction, fingerY, isNewSection ->
                 letterLoupeView.setLetter(ch)
+                letterLoupeView.setProgress(subFraction)
                 if (isEffectiveZen() && !zenDrawerOpen) {
                     zenDrawerOpen = true
                     rebuildRows(allowAutoLaunch = false)
                 }
-                val targetPos = sectionPositions[ch]
-                if (targetPos != null) {
-                    // Ersten App-Namen der gewählten Gruppe auf gleicher Höhe bzw. leicht ÜBER dem Punkt platzieren
-                    val headerH = dp(30)
-                    val firstAppHalfH = dp(prefs.rowPaddingDp) +
+                val appList = sectionAppPositions[ch]
+                val targetPos = if (!appList.isNullOrEmpty()) {
+                    val subIdx = (subFraction * appList.size).toInt().coerceIn(0, appList.lastIndex)
+                    appList[subIdx]
+                } else {
+                    sectionPositions[ch]
+                }
+                if (targetPos != null && targetPos != lastScrubbedAdapterPos) {
+                    lastScrubbedAdapterPos = targetPos
+                    val appHalfH = dp(prefs.rowPaddingDp) +
                         (TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, prefs.textSizeSp, resources.displayMetrics) * 0.55f).toInt()
-                    val desiredAppCenterY = fingerY.toInt() - dp(12)
-                    val desiredHeaderTop = desiredAppCenterY - headerH - firstAppHalfH
-                    val offsetInList = desiredHeaderTop - listView.paddingTop
+                    val desiredAppCenterY = fingerY.toInt() - dp(10)
+                    val offsetInList = desiredAppCenterY - appHalfH - listView.paddingTop
                     listView.setSelectionFromTop(targetPos, offsetInList)
                     listView.post { applyListTransforms() }
-                    if (prefs.hapticFeedback) {
+
+                    val nowMs = android.os.SystemClock.uptimeMillis()
+                    if (prefs.hapticFeedback && (isNewSection || nowMs - lastScrubHapticMs >= 70L)) {
+                        lastScrubHapticMs = nowMs
                         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     }
                 }
@@ -858,6 +918,7 @@ class MainActivity : AppCompatActivity() {
                 if (active) {
                     capturedAppEntry = null
                     capturedAdapterPos = -1
+                    lastScrubbedAdapterPos = -1
                     rowSuctionMap.clear()
                     if (isEffectiveZen() && !zenDrawerOpen) {
                         zenDrawerOpen = true
@@ -867,6 +928,7 @@ class MainActivity : AppCompatActivity() {
                     val toLaunch = if (launchCaptured) capturedAppEntry else null
                     capturedAppEntry = null
                     capturedAdapterPos = -1
+                    lastScrubbedAdapterPos = -1
                     if (toLaunch != null) {
                         launchWithOptionalPause(toLaunch)
                     }
@@ -1221,6 +1283,7 @@ class MainActivity : AppCompatActivity() {
         val loupeVis = (wNorm * (1f - mNorm * 1.35f)).coerceIn(0f, 1f)
         val ch = scrubberView.currentSectionChar
         if (ch != null) letterLoupeView.setLetter(ch)
+        letterLoupeView.setProgress(scrubberView.currentSubFraction)
 
         if (loupeVis <= 0.02f) {
             if (letterLoupeView.visibility != View.GONE) {
@@ -1292,6 +1355,16 @@ class MainActivity : AppCompatActivity() {
             }
         } catch (_: Throwable) {
         }
+    }
+
+    private fun syncImeAndScrubberVisibility() {
+        if (!::mainColumn.isInitialized || !::scrubberView.isInitialized) return
+        val rootInsets = ViewCompat.getRootWindowInsets(mainColumn)
+        if (rootInsets != null) {
+            isImeOpen = rootInsets.isVisible(WindowInsetsCompat.Type.ime()) ||
+                rootInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom > 0
+        }
+        scrubberView.visibility = if (!isImeOpen && currentQuery.isBlank()) View.VISIBLE else View.GONE
     }
 
     private fun restoreBaseTextColor(view: View) {
@@ -1918,8 +1991,10 @@ class MainActivity : AppCompatActivity() {
             val hidden = prefs.getHiddenApps()
             val visible = loadedAll.filterNot { hidden.contains(it.componentKey) }
             mainHandler.post {
-                allAppsIncludingHidden = loadedAll
-                allVisibleApps = visible
+                if (loadedAll.isNotEmpty() || allAppsIncludingHidden.isEmpty()) {
+                    allAppsIncludingHidden = loadedAll
+                    allVisibleApps = visible
+                }
                 rebuildRows(allowAutoLaunch = false)
             }
         }
@@ -1928,6 +2003,7 @@ class MainActivity : AppCompatActivity() {
     private fun rebuildRows(allowAutoLaunch: Boolean) {
         rows.clear()
         sectionPositions.clear()
+        sectionAppPositions.clear()
 
         val focusActive = prefs.isFocusEffective()
         val focusBlocked = if (focusActive) prefs.getFocusBlockedApps() else emptySet()
@@ -2003,7 +2079,9 @@ class MainActivity : AppCompatActivity() {
             if (favorites.isNotEmpty()) {
                 sectionPositions['★'] = rows.size
                 rows.add(ListRow.Header(favHeaderTitle, '★', isFavoriteHeader = true))
+                val favPosList = sectionAppPositions.getOrPut('★') { mutableListOf() }
                 for (fav in favorites) {
+                    favPosList.add(rows.size)
                     rows.add(ListRow.App(fav, isFavoriteSection = true))
                 }
                 rows.add(ListRow.Hint("$sideHint ZIEHEN · NACH INNEN = MAGNET"))
@@ -2018,7 +2096,9 @@ class MainActivity : AppCompatActivity() {
         if (favorites.isNotEmpty()) {
             sectionPositions['★'] = rows.size
             rows.add(ListRow.Header(favHeaderTitle, '★', isFavoriteHeader = true))
+            val favPosList = sectionAppPositions.getOrPut('★') { mutableListOf() }
             for (fav in favorites) {
+                favPosList.add(rows.size)
                 rows.add(ListRow.App(fav, isFavoriteSection = true))
             }
             rows.add(ListRow.Spacer)
@@ -2032,6 +2112,7 @@ class MainActivity : AppCompatActivity() {
                 rows.add(ListRow.Header(sec.toString(), sec, isFavoriteHeader = false))
                 lastSection = sec
             }
+            sectionAppPositions.getOrPut(sec) { mutableListOf() }.add(rows.size)
             rows.add(ListRow.App(app, isFavoriteSection = false))
         }
 
@@ -2086,6 +2167,8 @@ class MainActivity : AppCompatActivity() {
         imm?.hideSoftInputFromWindow(searchInput.windowToken, 0)
         searchInput.setText("")
         currentQuery = ""
+        isImeOpen = false
+        scrubberView.resetGesture()
         searchContainer.animate().cancel()
         searchContainer.animate()
             .alpha(0f)
@@ -2094,9 +2177,16 @@ class MainActivity : AppCompatActivity() {
             .withEndAction {
                 searchContainer.visibility = View.GONE
                 searchContainer.translationY = 0f
+                syncImeAndScrubberVisibility()
             }
             .start()
         rebuildRows(allowAutoLaunch = false)
+        mainHandler.postDelayed({
+            if (!isFinishing && !isDestroyed) {
+                syncImeAndScrubberVisibility()
+                applyListTransforms()
+            }
+        }, 200L)
     }
 
     private fun openClockApp() {
@@ -2393,7 +2483,10 @@ class MainActivity : AppCompatActivity() {
             view.scaleY = 1f
             view.alpha = 1f
             rowSuctionMap.remove(view)
-            setRowBlur(view, 0f)
+            rowBlurCache.remove(view)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try { view.setRenderEffect(null) } catch (_: Throwable) {}
+            }
             return view
         }
     }

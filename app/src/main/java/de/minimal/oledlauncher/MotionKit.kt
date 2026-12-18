@@ -1,6 +1,9 @@
 package de.minimal.oledlauncher
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import java.util.WeakHashMap
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -88,9 +91,32 @@ object MotionKit {
         }
     }
 
+    private val activeBlurAnimators = WeakHashMap<View, ValueAnimator>()
+
+    fun clearBlur(target: View?) {
+        if (target == null) return
+        activeBlurAnimators.remove(target)?.cancel()
+        target.animate().cancel()
+        target.alpha = 1f
+        target.scaleX = 1f
+        target.scaleY = 1f
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                target.setRenderEffect(null)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     fun animateBlur(target: View?, blurIn: Boolean, enabled: Boolean) {
         if (target == null) return
+        activeBlurAnimators.remove(target)?.cancel()
+        target.animate().cancel()
+
         if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try { target.setRenderEffect(null) } catch (_: Throwable) {}
+            }
             target.animate()
                 .alpha(if (blurIn) 0.45f else 1f)
                 .scaleX(if (blurIn) 0.98f else 1f)
@@ -113,21 +139,38 @@ object MotionKit {
             .setInterpolator(DecelerateInterpolator(2f))
             .start()
 
-        ValueAnimator.ofFloat(start, end).apply {
+        val animator = ValueAnimator.ofFloat(start, end).apply {
             duration = 220L
             interpolator = DecelerateInterpolator(2f)
             addUpdateListener { anim ->
                 val r = anim.animatedValue as Float
-                if (r > 0.6f) {
-                    target.setRenderEffect(
-                        RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP)
-                    )
-                } else {
-                    target.setRenderEffect(null)
+                try {
+                    if (r > 0.6f) {
+                        target.setRenderEffect(
+                            RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP)
+                        )
+                    } else {
+                        target.setRenderEffect(null)
+                    }
+                } catch (_: Throwable) {
                 }
             }
-            start()
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (activeBlurAnimators[target] === animation) {
+                        activeBlurAnimators.remove(target)
+                        if (!blurIn) {
+                            try { target.setRenderEffect(null) } catch (_: Throwable) {}
+                            target.alpha = 1f
+                            target.scaleX = 1f
+                            target.scaleY = 1f
+                        }
+                    }
+                }
+            })
         }
+        activeBlurAnimators[target] = animator
+        animator.start()
     }
 
     /**

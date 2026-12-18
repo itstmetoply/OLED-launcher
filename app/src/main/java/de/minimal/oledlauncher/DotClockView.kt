@@ -206,9 +206,10 @@ class StackedClockView(context: Context) : View(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val textW = maxOf(hourPaint.measureText(hours), minutePaint.measureText(minutes))
-        val dotSpace = UiKit.dpF(context, 26f * scaleFactor)
+        val boldExtra = if (minutePaint.isFakeBoldText) minutePaint.textSize * 0.04f else 0f
+        val dotSpace = UiKit.dpF(context, 44f * scaleFactor)
         val lineH = hourPaint.textSize * 0.84f
-        val totalW = (textW + dotSpace + paddingLeft + paddingRight).toInt()
+        val totalW = (textW + boldExtra + dotSpace + paddingLeft + paddingRight).toInt()
         val totalH = (lineH * 2f + UiKit.dpF(context, 4f * scaleFactor) + paddingTop + paddingBottom).toInt()
         setMeasuredDimension(
             resolveSize(totalW.coerceAtLeast(1), widthMeasureSpec),
@@ -227,7 +228,9 @@ class StackedClockView(context: Context) : View(context) {
 
         val minW = minutePaint.measureText(minutes)
         val dotR = UiKit.dpF(context, 3.4f * scaleFactor)
-        val dotCx = cx + minW * 0.5f + UiKit.dpF(context, 8.5f * scaleFactor)
+        val edgeGuard = UiKit.dpF(context, 2f * scaleFactor)
+        val dotCx = (cx + minW * 0.5f + UiKit.dpF(context, 10f * scaleFactor))
+            .coerceAtMost(width - dotR - edgeGuard)
         val dotCy = y2 - dotR * 1.35f
         canvas.drawCircle(dotCx, dotCy, dotR, dotPaint)
     }

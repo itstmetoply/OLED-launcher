@@ -30,7 +30,7 @@ import androidx.core.view.WindowInsetsCompat
 class SettingsActivity : AppCompatActivity() {
 
     private enum class Page(val title: String, val subtitle: String) {
-        HUB("Einstellungen", "OLED LAUNCHER · V5.7"),
+        HUB("Einstellungen", "OLED LAUNCHER · V5.8"),
         AOD("Always-On & Uhr", "UHR · LICHTSTÄRKE · 3D-TROMMEL"),
         DESIGN("Design & Typografie", "FARBEN · SCHRIFT · EFFEKTE"),
         CONTROL("Bedienung & Linkshänder", "EINHAND · MAGNET · GESTEN"),
@@ -368,11 +368,15 @@ class SettingsActivity : AppCompatActivity() {
         })
         catCard.addView(createInnerDivider())
 
+        val rawNotifs = OledNotificationService.lastRawCount
+        val visNotifs = OledNotificationService.getActiveNotifications()
+            .count { prefs.shouldShowNotification(it, prefs.isFocusEffective()) }
         val notifSummary = when {
             !OledNotificationService.isServiceDeclared(this) -> "Manifest fehlt – antippen zum Prüfen"
             !OledNotificationService.isAccessEnabled(this) -> "Zugriff noch nicht freigegeben"
-            prefs.notifEnabled -> "Aktiv · ${if (prefs.notifShowPreview) "Textvorschau" else "Kompakte Chips"}"
-            else -> "Deaktiviert"
+            !OledNotificationService.isConnected -> "Zugriff an · Neu verbinden…"
+            prefs.notifEnabled -> "Verbunden · $rawNotifs aktiv / $visNotifs sichtbar"
+            else -> "Verbunden · Übersicht pausiert"
         }
         catCard.addView(createCategoryRow(IconType.BELL, "Benachrichtigungen", notifSummary) {
             renderPage(Page.NOTIF, animate = true)
@@ -737,10 +741,16 @@ class SettingsActivity : AppCompatActivity() {
             "Status",
             ""
         ) {
-            try {
-                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-            } catch (_: Exception) {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
+            if (OledNotificationService.isAccessEnabled(this)) {
+                OledNotificationService.forceRefresh(this)
+                Toast.makeText(this, "Benachrichtigungen werden neu geladen…", Toast.LENGTH_SHORT).show()
+                scrollView.postDelayed({ refreshDynamicUi() }, 500L)
+            } else {
+                try {
+                    startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                } catch (_: Exception) {
+                    startActivity(Intent(Settings.ACTION_SETTINGS))
+                }
             }
         }
         notifStatusTitle = statusTitle
@@ -748,9 +758,29 @@ class SettingsActivity : AppCompatActivity() {
         setupCard.addView(statusRow)
         setupCard.addView(createInnerDivider())
 
+        val (rebindRow, _) = createActionRow(
+            "Verbindung neu starten",
+            "Erzwingt ein Neuverbinden des Dienstes (nützlich nach Updates unter HyperOS)."
+        ) {
+            if (!OledNotificationService.isAccessEnabled(this)) {
+                Toast.makeText(this, "Bitte zuerst Schritt 2 aktivieren", Toast.LENGTH_SHORT).show()
+            } else {
+                val ok = OledNotificationService.tryRebind(this)
+                OledNotificationService.forceRefresh(this)
+                Toast.makeText(
+                    this,
+                    if (ok) "Neuverbindung angefordert…" else "Konnte nicht neu verbinden",
+                    Toast.LENGTH_SHORT
+                ).show()
+                scrollView.postDelayed({ refreshDynamicUi() }, 650L)
+            }
+        }
+        setupCard.addView(rebindRow)
+        setupCard.addView(createInnerDivider())
+
         val (appInfoRow, _) = createActionRow(
-            "Schritt 1: App-Info öffnen (Sideload freigeben)",
-            "Auf HyperOS/Android 13+ hier einmalig „Eingeschränkte Einstellungen zulassen“ aktivieren."
+            "Schritt 1: App-Info öffnen (Sideload & Akku)",
+            "Eingeschränkte Einstellungen zulassen, Autostart aktivieren & Energiesparen auf „Keine Beschränkung“ setzen."
         ) {
             try {
                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
@@ -763,7 +793,7 @@ class SettingsActivity : AppCompatActivity() {
 
         val (listenerRow, _) = createActionRow(
             "Schritt 2: Benachrichtigungszugriff öffnen",
-            "Springt direkt in die Systemliste („Benachrichtigungen lesen…“) – dort OLED Launcher aktivieren."
+            "In der Systemliste OLED Launcher aktivieren (oder einmal kurz Aus und wieder An schalten)."
         ) {
             try {
                 startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -1130,18 +1160,30 @@ class SettingsActivity : AppCompatActivity() {
         if (notifStatusTitle != null && notifStatusSubtitle != null) {
             val declared = OledNotificationService.isServiceDeclared(this)
             val enabled = OledNotificationService.isAccessEnabled(this)
+            val connected = OledNotificationService.isConnected
+            val rawCount = OledNotificationService.lastRawCount
+            val visCount = OledNotificationService.getActiveNotifications()
+                .count { prefs.shouldShowNotification(it, prefs.isFocusEffective()) }
             when {
                 !declared -> {
                     notifStatusTitle?.text = "Dienst fehlt im Manifest"
                     notifStatusSubtitle?.text = "AndroidManifest.xml wurde noch nicht in app/src/main/ aktualisiert – bitte ersetzen und APK neu bauen."
                 }
-                enabled -> {
-                    notifStatusTitle?.text = "Benachrichtigungszugriff aktiv"
-                    notifStatusSubtitle?.text = "Benachrichtigungen werden lokal in Echtzeit unter der Uhr angezeigt."
+                !enabled -> {
+                    notifStatusTitle?.text = "Bereit – Zugriff noch deaktiviert"
+                    notifStatusSubtitle?.text = "Erst Schritt 1 (App-Info → Eingeschränkte Einstellungen zulassen), dann Schritt 2 antippen."
+                }
+                !connected -> {
+                    notifStatusTitle?.text = "Zugriff an – Dienst noch nicht verbunden"
+                    notifStatusSubtitle?.text = "Tippe auf „Verbindung neu starten“ oder schalte OLED Launcher in Schritt 2 kurz Aus & wieder An."
                 }
                 else -> {
-                    notifStatusTitle?.text = "Bereit – Zugriff noch deaktiviert"
-                    notifStatusSubtitle?.text = "Dienst erkannt! Erst Schritt 1 (App-Info → Eingeschränkte Einstellungen zulassen), dann Schritt 2 antippen."
+                    notifStatusTitle?.text = "Verbunden · $rawCount aktiv / $visCount sichtbar"
+                    notifStatusSubtitle?.text = if (rawCount > 0 && visCount == 0) {
+                        "Durch Filter ausgeblendet – prüfe unten „Sonstige Apps“ oder die Einzel-App-Regeln."
+                    } else {
+                        "Live-Anzeige unter der Uhr aktiv. Tippe zum manuellen Aktualisieren."
+                    }
                 }
             }
         }

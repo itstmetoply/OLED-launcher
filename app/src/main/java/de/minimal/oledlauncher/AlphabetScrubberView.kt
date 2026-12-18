@@ -9,6 +9,7 @@ import android.util.TypedValue
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 
@@ -27,6 +28,7 @@ class AlphabetScrubberView @JvmOverloads constructor(
 
     private var sections: List<Char> = DEFAULT_SECTIONS
     private var activeIndex: Int = -1
+    private var currentSubFractionVal: Float = 0f
     private var isScrubbing: Boolean = false
     private var isMagnetActive: Boolean = false
     private var leftHanded: Boolean = false
@@ -57,6 +59,7 @@ class AlphabetScrubberView @JvmOverloads constructor(
     private val magnetExitFraction = 0.24f
 
     var onSectionSelected: ((sectionChar: Char, fingerY: Float) -> Unit)? = null
+    var onSectionPositionChanged: ((sectionChar: Char, subFraction: Float, fingerY: Float, isNewSection: Boolean) -> Unit)? = null
     var onScrubStateChanged: ((active: Boolean, magnetCapturedOnRelease: Boolean) -> Unit)? = null
     var onMagnetModeChanged: ((magnetActive: Boolean) -> Unit)? = null
     var onWaveFrame: ((
@@ -70,6 +73,8 @@ class AlphabetScrubberView @JvmOverloads constructor(
 
     val currentSectionChar: Char?
         get() = sections.getOrNull(activeIndex)
+
+    val currentSubFraction: Float get() = currentSubFractionVal
 
     val currentWaveAmount: Float get() = waveSpring.value
     val currentMagnetAmount: Float get() = magnetSpring.value
@@ -142,7 +147,22 @@ class AlphabetScrubberView @JvmOverloads constructor(
 
     fun setSections(newSections: List<Char>) {
         sections = if (newSections.isEmpty()) DEFAULT_SECTIONS else newSections
+        activeIndex = activeIndex.coerceIn(-1, sections.lastIndex)
+        invalidate()
+    }
+
+    fun resetGesture() {
+        isScrubbing = false
+        isMagnetActive = false
         activeIndex = -1
+        currentSubFractionVal = 0f
+        waveSpring.snapTo(0f)
+        magnetSpring.snapTo(0f)
+        proximitySpring.snapTo(0f)
+        animRunning = false
+        lastFrameNanos = 0L
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        parent?.requestDisallowInterceptTouchEvent(false)
         invalidate()
     }
 
@@ -169,11 +189,13 @@ class AlphabetScrubberView @JvmOverloads constructor(
         super.onDraw(canvas)
         if (sections.isEmpty()) return
 
-        val availableHeight = height - paddingTop - paddingBottom
-        if (availableHeight <= 0) return
+        if (height <= 0) return
+        val safePadTop = paddingTop.coerceAtMost((height * 0.22f).toInt())
+        val safePadBottom = paddingBottom.coerceAtMost((height * 0.35f).toInt())
+        val availableHeight = (height - safePadTop - safePadBottom).coerceAtLeast(1)
 
         val step = availableHeight.toFloat() / sections.size
-        val midY = paddingTop + availableHeight * 0.5f
+        val midY = safePadTop + availableHeight * 0.5f
         val halfH = (availableHeight * 0.5f).coerceAtLeast(1f)
         val baseX = if (leftHanded) restEdgeInsetPx else width - restEdgeInsetPx
         val inwardDir = if (leftHanded) 1f else -1f
@@ -188,7 +210,7 @@ class AlphabetScrubberView @JvmOverloads constructor(
         if (waveAmt > 0.03f) {
             dotPaint.color = accentColor
             dotPaint.alpha = (waveAmt.coerceIn(0f, 1f) * 235f).toInt()
-            val clampedDotY = fingerY.coerceIn(paddingTop.toFloat(), (height - paddingBottom).toFloat())
+            val clampedDotY = fingerY.coerceIn(safePadTop.toFloat(), (height - safePadBottom).toFloat())
             val dotX = if (leftHanded) UiKit.dpF(context, 4f) else width - UiKit.dpF(context, 4f)
             val dotR = UiKit.dpF(context, if (isMagnetActive) 3.2f else 2.4f)
             canvas.drawCircle(dotX, clampedDotY, dotR, dotPaint)
@@ -197,7 +219,7 @@ class AlphabetScrubberView @JvmOverloads constructor(
         val baseColorNow = MotionKit.lerpColor(restingColor, activeDimColor, scrubberVisualWave.coerceIn(0f, 1f))
 
         for (i in sections.indices) {
-            val yCenter = paddingTop + step * i + step / 2f
+            val yCenter = safePadTop + step * i + step / 2f
             val normY = ((yCenter - midY) / halfH).coerceIn(-1f, 1f)
             val depthCos = if (curved3d) cos(normY * 1.02f) else 1f
 
@@ -308,6 +330,7 @@ class AlphabetScrubberView @JvmOverloads constructor(
                 isScrubbing = false
                 isMagnetActive = false
                 activeIndex = -1
+                currentSubFractionVal = 0f
                 waveSpring.target = 0f
                 magnetSpring.target = 0f
                 proximitySpring.target = 0f
@@ -327,17 +350,26 @@ class AlphabetScrubberView @JvmOverloads constructor(
     }
 
     private fun handleTouchY(y: Float) {
-        val availableHeight = height - paddingTop - paddingBottom
-        if (availableHeight <= 0) return
+        if (height <= 0 || sections.isEmpty()) return
+        val safePadTop = paddingTop.coerceAtMost((height * 0.22f).toInt())
+        val safePadBottom = paddingBottom.coerceAtMost((height * 0.35f).toInt())
+        val availableHeight = (height - safePadTop - safePadBottom).coerceAtLeast(1)
 
-        val clampedY = (y - paddingTop).coerceIn(0f, availableHeight - 1f)
-        val index = ((clampedY / availableHeight) * sections.size)
-            .toInt()
-            .coerceIn(0, sections.lastIndex)
+        val clampedY = (y - safePadTop).coerceIn(0f, (availableHeight - 1).coerceAtLeast(0).toFloat())
+        val exact = (clampedY / availableHeight) * sections.size
+        val index = exact.toInt().coerceIn(0, sections.lastIndex)
+        val subFraction = (exact - index).coerceIn(0f, 0.9999f)
 
-        if (index != activeIndex) {
-            activeIndex = index
+        val isNewSection = (index != activeIndex)
+        val subChanged = abs(subFraction - currentSubFractionVal) >= 0.008f
+        activeIndex = index
+        currentSubFractionVal = subFraction
+
+        if (isNewSection) {
             onSectionSelected?.invoke(sections[index], y)
+        }
+        if (isNewSection || subChanged) {
+            onSectionPositionChanged?.invoke(sections[index], subFraction, y, isNewSection)
         }
     }
 
@@ -360,6 +392,7 @@ class AlphabetScrubberView @JvmOverloads constructor(
 class LetterLoupeView(context: Context) : View(context) {
 
     private var letter: String = ""
+    private var progress: Float = 0f
     private var accentColor: Int = Color.WHITE
     private var lensSizePx: Float = UiKit.dpF(context, 68f)
 
@@ -369,9 +402,16 @@ class LetterLoupeView(context: Context) : View(context) {
     }
 
     private val outerRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#3A3A3A")
+        style = Paint.Style.STROKE
+        strokeWidth = UiKit.dpF(context, 1.3f)
+    }
+
+    private val progressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         style = Paint.Style.STROKE
-        strokeWidth = UiKit.dpF(context, 1.5f)
+        strokeWidth = UiKit.dpF(context, 2.2f)
+        strokeCap = Paint.Cap.ROUND
     }
 
     private val innerRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -409,7 +449,8 @@ class LetterLoupeView(context: Context) : View(context) {
 
     fun setAccentColor(color: Int) {
         accentColor = color
-        outerRimPaint.color = color
+        outerRimPaint.color = Color.argb(95, Color.red(color), Color.green(color), Color.blue(color))
+        progressPaint.color = color
         textPaint.color = color
         invalidate()
     }
@@ -418,6 +459,14 @@ class LetterLoupeView(context: Context) : View(context) {
         val next = ch?.toString().orEmpty()
         if (next != letter) {
             letter = next
+            invalidate()
+        }
+    }
+
+    fun setProgress(fraction: Float) {
+        val clamped = fraction.coerceIn(0f, 1f)
+        if (abs(clamped - progress) > 0.004f) {
+            progress = clamped
             invalidate()
         }
     }
@@ -437,6 +486,11 @@ class LetterLoupeView(context: Context) : View(context) {
         canvas.drawCircle(cx, cy, outerR, fillPaint)
         canvas.drawCircle(cx, cy, innerR, innerRimPaint)
         canvas.drawCircle(cx, cy, outerR, outerRimPaint)
+
+        // Feiner Fortschrittsbogen: zeigt Position innerhalb des gewählten Buchstabens
+        glintRect.set(cx - outerR, cy - outerR, cx + outerR, cy + outerR)
+        val sweep = (progress * 360f).coerceIn(10f, 360f)
+        canvas.drawArc(glintRect, -90f, sweep, false, progressPaint)
 
         // Subtiler Linsen-Lichtbogen oben links (Lupe-Optik)
         val gr = outerR - UiKit.dpF(context, 6f)
