@@ -68,6 +68,9 @@ class AlphabetScrubberView @JvmOverloads constructor(
         magnetActive: Boolean
     ) -> Unit)? = null
 
+    val currentSectionChar: Char?
+        get() = sections.getOrNull(activeIndex)
+
     val currentWaveAmount: Float get() = waveSpring.value
     val currentMagnetAmount: Float get() = magnetSpring.value
     val currentProximity: Float get() = proximitySpring.value
@@ -344,5 +347,103 @@ class AlphabetScrubberView @JvmOverloads constructor(
     companion object {
         val DEFAULT_SECTIONS: List<Char> =
             listOf('★') + ('A'..'Z').toList() + listOf('#')
+    }
+}
+
+
+/**
+ * Taktile Buchstaben-Lupe im Kreis:
+ * Schwebt beim Ziehen über die A-Z-Leiste frei neben dem Daumen (nie darunter),
+ * zeigt den aktuell gewählten Buchstaben vergrößert im Linsen-Kreis
+ * und blendet sanft aus, sobald der App-Magnet einrastet.
+ */
+class LetterLoupeView(context: Context) : View(context) {
+
+    private var letter: String = ""
+    private var accentColor: Int = Color.WHITE
+    private var lensSizePx: Float = UiKit.dpF(context, 68f)
+
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#0C0C0C")
+        style = Paint.Style.FILL
+    }
+
+    private val outerRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = UiKit.dpF(context, 1.5f)
+    }
+
+    private val innerRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#242424")
+        style = Paint.Style.STROKE
+        strokeWidth = UiKit.dpF(context, 1f)
+    }
+
+    private val glintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#38FFFFFF")
+        style = Paint.Style.STROKE
+        strokeWidth = UiKit.dpF(context, 1.4f)
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textAlign = Paint.Align.CENTER
+        typeface = UiKit.monoTypeface(context, bold = true)
+        textSize = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP,
+            29f,
+            context.resources.displayMetrics
+        )
+    }
+
+    private val glintRect = android.graphics.RectF()
+
+    init {
+        visibility = View.GONE
+        alpha = 0f
+        isClickable = false
+        isFocusable = false
+    }
+
+    fun setAccentColor(color: Int) {
+        accentColor = color
+        outerRimPaint.color = color
+        textPaint.color = color
+        invalidate()
+    }
+
+    fun setLetter(ch: Char?) {
+        val next = ch?.toString().orEmpty()
+        if (next != letter) {
+            letter = next
+            invalidate()
+        }
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val px = (lensSizePx + UiKit.dpF(context, 6f)).toInt()
+        setMeasuredDimension(px, px)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (letter.isEmpty()) return
+        val cx = width / 2f
+        val cy = height / 2f
+        val outerR = lensSizePx * 0.5f - UiKit.dpF(context, 1f)
+        val innerR = outerR - UiKit.dpF(context, 4.5f)
+
+        canvas.drawCircle(cx, cy, outerR, fillPaint)
+        canvas.drawCircle(cx, cy, innerR, innerRimPaint)
+        canvas.drawCircle(cx, cy, outerR, outerRimPaint)
+
+        // Subtiler Linsen-Lichtbogen oben links (Lupe-Optik)
+        val gr = outerR - UiKit.dpF(context, 6f)
+        glintRect.set(cx - gr, cy - gr, cx + gr, cy + gr)
+        canvas.drawArc(glintRect, 205f, 48f, false, glintPaint)
+
+        val baseline = cy - (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText(letter, cx, baseline, textPaint)
     }
 }

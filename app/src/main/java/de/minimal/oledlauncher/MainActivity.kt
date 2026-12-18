@@ -72,8 +72,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var batteryBarView: BatteryBarView
     private lateinit var anchorTextView: TextView
     private lateinit var notifContainer: LinearLayout
+    private lateinit var iconsCol: LinearLayout
     private lateinit var searchIconView: LineIconView
     private lateinit var settingsIconView: LineIconView
+    private lateinit var letterLoupeView: LetterLoupeView
     private lateinit var searchContainer: LinearLayout
     private lateinit var searchInput: EditText
     private lateinit var listView: ListView
@@ -326,8 +328,17 @@ class MainActivity : AppCompatActivity() {
             scrubberView.layoutParams = scrubLp
         }
 
-        val sidePadLeft = if (leftHanded) dp(38) else 0
-        val sidePadRight = if (leftHanded) 0 else dp(38)
+        val iconsLp = iconsCol.layoutParams as FrameLayout.LayoutParams
+        val targetIconGrav = Gravity.TOP or (if (leftHanded) Gravity.START else Gravity.END)
+        if (iconsLp.gravity != targetIconGrav) {
+            iconsLp.gravity = targetIconGrav
+            iconsCol.layoutParams = iconsLp
+        }
+
+        letterLoupeView.setAccentColor(palette.accent)
+
+        val sidePadLeft = if (leftHanded) dp(42) else 0
+        val sidePadRight = if (leftHanded) 0 else dp(42)
         listView.setPadding(sidePadLeft, dp(14), sidePadRight, listView.paddingBottom)
 
         touchGlowView.setAccentColor(palette.accent)
@@ -605,7 +616,7 @@ class MainActivity : AppCompatActivity() {
         clockContainer.addView(anchorTextView)
         clockContainer.addView(notifContainer)
 
-        val iconsCol = LinearLayout(this).apply {
+        iconsCol = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = FrameLayout.LayoutParams(
@@ -808,6 +819,7 @@ class MainActivity : AppCompatActivity() {
                 Gravity.END
             )
             onSectionSelected = { ch, fingerY ->
+                letterLoupeView.setLetter(ch)
                 if (isEffectiveZen() && !zenDrawerOpen) {
                     zenDrawerOpen = true
                     rebuildRows(allowAutoLaunch = false)
@@ -866,10 +878,19 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        letterLoupeView = LetterLoupeView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.START
+            )
+        }
+
         contentArea.addView(listView)
         contentArea.addView(topFade)
         contentArea.addView(bottomFade)
         contentArea.addView(scrubberView)
+        contentArea.addView(letterLoupeView)
 
         mainColumn.addView(topFrame)
         mainColumn.addView(searchContainer)
@@ -906,8 +927,8 @@ class MainActivity : AppCompatActivity() {
             topStatusScrim.requestLayout()
 
             val bottomSafe = maxOf(bars.bottom, ime.bottom)
-            val sidePadLeft = if (prefs.leftHandedMode) dp(38) else 0
-            val sidePadRight = if (prefs.leftHandedMode) 0 else dp(38)
+            val sidePadLeft = if (prefs.leftHandedMode) dp(42) else 0
+            val sidePadRight = if (prefs.leftHandedMode) 0 else dp(42)
             listView.setPadding(sidePadLeft, dp(14), sidePadRight, bottomSafe + dp(52))
             scrubberView.setPadding(0, dp(10), 0, bars.bottom + dp(84))
             (bottomFade.layoutParams as FrameLayout.LayoutParams).height = bars.bottom + dp(56)
@@ -935,33 +956,37 @@ class MainActivity : AppCompatActivity() {
     private fun applyListTransforms() {
         if (!::listView.isInitialized || !::clockContainer.isInitialized) return
         val count = listView.childCount
-        if (count == 0) {
-            setClockDepthBlur(0f)
-            return
-        }
-
         val listH = listView.height.toFloat().coerceAtLeast(1f)
-        val listCenterY = listH * 0.5f
-        val halfH = (listH * 0.5f).coerceAtLeast(1f)
         val containerW = listView.width.toFloat().coerceAtLeast(1f)
-        val density = resources.displayMetrics.density
-        val cameraDist = 4600f * density
-
-        val curved = prefs.curved3dEnabled
-        val centered = prefs.centerAlign
-        val leftHanded = prefs.leftHandedMode
-        val blurAllowed = isEffectiveBlur() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
         val waveAmt = activeWaveAmt.coerceIn(0f, 1.25f)
         val magAmt = activeMagnetAmt.coerceIn(0f, 1.25f)
         val prox = activeProximity.coerceIn(0f, 1f)
         val wNorm = waveAmt.coerceIn(0f, 1f)
         val mNorm = magAmt.coerceIn(0f, 1f)
+        val leftHanded = prefs.leftHandedMode
+
+        // 0) Buchstaben-Lupe im Kreis bei 120Hz mitführen (blendet im Magnetmodus weich aus)
+        updateLetterLoupe(wNorm, mNorm, containerW, listH, leftHanded)
+
+        if (count == 0) {
+            setClockDepthBlur(0f)
+            return
+        }
+
+        val listCenterY = listH * 0.5f
+        val halfH = (listH * 0.5f).coerceAtLeast(1f)
+        val density = resources.displayMetrics.density
+        val cameraDist = 4600f * density
+
+        val curved = prefs.curved3dEnabled
+        val centered = prefs.centerAlign
+        val rightAligned = leftHanded && !centered
+        val blurAllowed = isEffectiveBlur() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
         val sway = (scrollSwaySpring.value * 0.14f).coerceIn(-10f, 10f)
 
         val interacting = wNorm > 0.004f || mNorm > 0.004f || prox > 0.004f
 
-        // Kopf-Uhr beim tiefen Rüberziehen minimal weichzeichnen für echte optische Tiefe
         val targetClockBlur = if (blurAllowed && interacting) {
             ((prox - 0.18f).coerceAtLeast(0f) * 14f).coerceIn(0f, 9f)
         } else {
@@ -969,10 +994,9 @@ class MainActivity : AppCompatActivity() {
         }
         setClockDepthBlur(targetClockBlur)
 
-        // Zielhöhe leicht über dem Finger-Punkt (-10dp), damit Name und Punkt bündig/leicht erhöht sitzen
+        // Zielhöhe leicht über dem Finger-Punkt (-10dp)
         val focusY = activeFingerY - dp(10).toFloat()
 
-        // Ziel-App im Magnetbereich suchen (ganze Reihe zählt, egal wie weit links/rechts)
         val firstPos = listView.firstVisiblePosition
         var bestChildIndex = -1
         var bestAdapterPos = -1
@@ -1004,9 +1028,12 @@ class MainActivity : AppCompatActivity() {
             rowSuctionMap.clear()
         }
 
-        val thumbClearancePx = dp(24).toFloat()
-        val maxPullPx = containerW * 0.52f
-        val minPopPx = dp(24).toFloat()
+        // Großzügiger Daumen-Sicherheitsabstand, damit der Name NIEMALS unter dem Finger landet
+        val thumbSafeClearancePx = dp(52).toFloat()
+        val arcLiftPx = dp(54).toFloat()
+        val maxPullPx = containerW * 0.42f
+        val minPopPx = dp(14).toFloat()
+        val waveDir = if (leftHanded) -1f else 1f
 
         for (i in 0 until count) {
             val child = listView.getChildAt(i) ?: continue
@@ -1015,7 +1042,6 @@ class MainActivity : AppCompatActivity() {
             val clampedNormY = normY.coerceIn(-1f, 1f)
             val depthCos = cos(clampedNormY * 1.05f).coerceIn(0.45f, 1f)
 
-            // 1) Basis-3D-Trommel (ins Display gedreht + leichte organische Kurve statt starrer Linie)
             val baseRotX: Float
             val baseArcX: Float
             val baseDepthScale: Float
@@ -1023,7 +1049,6 @@ class MainActivity : AppCompatActivity() {
             if (curved) {
                 baseRotX = (clampedNormY * 21f + sway).coerceIn(-28f, 28f)
                 val curveSign = if (leftHanded) -1f else 1f
-                // Mitte schwingt weich nach innen, oben & unten rollen leicht weg + schwammige Sway-Kurve
                 baseArcX = curveSign * ((depthCos - 0.50f) * drumArcDepthPx * 1.85f) + (sway * 0.45f)
                 baseDepthScale = 0.87f + 0.13f * depthCos
                 baseDepthAlpha = 0.40f + 0.60f * depthCos
@@ -1035,12 +1060,17 @@ class MainActivity : AppCompatActivity() {
             }
 
             child.cameraDistance = cameraDist
-            child.pivotX = if (centered) child.width * 0.5f else dp(24).toFloat()
+            child.pivotX = when {
+                centered -> child.width * 0.5f
+                rightAligned -> (child.width - dp(24)).toFloat().coerceAtLeast(0f)
+                else -> dp(24).toFloat()
+            }
             child.pivotY = child.height * 0.5f
 
             if (!interacting) {
                 child.rotationX = baseRotX
                 child.translationX = baseArcX
+                child.translationY = 0f
                 child.scaleX = baseDepthScale
                 child.scaleY = baseDepthScale
                 child.alpha = baseDepthAlpha
@@ -1049,7 +1079,6 @@ class MainActivity : AppCompatActivity() {
                 continue
             }
 
-            // 2) Interaktive 120Hz-Welle + stufenlose X-Nähe + früher Magnet
             val dy = childCenterY - focusY
             val gaussian = exp(-(dy * dy) / (2f * listWaveSigmaPx * listWaveSigmaPx))
             val lift = (gaussian * waveAmt).coerceIn(0f, 1.25f)
@@ -1060,47 +1089,68 @@ class MainActivity : AppCompatActivity() {
             val cleanSuction = if (abs(targetSuction - suction) < 0.005f) targetSuction else suction
             rowSuctionMap[child] = cleanSuction
 
-            // Stufenloses Wachstum je weiter der Finger nach links kommt (auch schon vor dem Magneten!)
             val proximityBoost = (prox * 1.25f).coerceIn(0f, 1f)
             val waveScaleAdd = lift * (0.12f + 0.14f * proximityBoost)
 
             if (cleanSuction > 0.01f) {
                 val tv = child as? TextView
                 val textWidth = if (tv != null) tv.paint.measureText(tv.text.toString()) else dp(96).toFloat()
-                val textStart = if (centered) {
-                    (child.width - textWidth) * 0.5f
-                } else {
-                    child.paddingLeft.toFloat()
+                val textStart = when {
+                    centered -> (child.width - textWidth) * 0.5f
+                    rightAligned -> child.width - child.paddingRight - textWidth
+                    else -> child.paddingLeft.toFloat()
                 }
                 val textEnd = textStart + textWidth
 
-                val desiredShift = if (leftHanded) {
-                    val desiredLeft = activeFingerScreenX + thumbClearancePx
-                    (desiredLeft - textStart).coerceIn(minPopPx, maxPullPx)
+                val desiredShiftX = if (leftHanded) {
+                    val safeRightOfThumb = activeFingerScreenX + thumbSafeClearancePx
+                    if (textStart > safeRightOfThumb) {
+                        (safeRightOfThumb - textStart).coerceIn(-maxPullPx, -minPopPx)
+                    } else {
+                        -minPopPx
+                    }
                 } else {
-                    val desiredRight = activeFingerScreenX - thumbClearancePx
-                    (desiredRight - textEnd).coerceIn(minPopPx, maxPullPx)
+                    val safeLeftOfThumb = activeFingerScreenX - thumbSafeClearancePx
+                    if (textEnd < safeLeftOfThumb) {
+                        (safeLeftOfThumb - textEnd).coerceIn(minPopPx, maxPullPx)
+                    } else {
+                        minPopPx
+                    }
                 }
 
-                val waveShift = baseArcX + lift * listWavePullPx * (if (leftHanded) 0.55f else 1.15f)
-                child.translationX = waveShift * (1f - cleanSuction) + desiredShift * cleanSuction
+                val waveShift = baseArcX + lift * listWavePullPx * waveDir * 1.10f
+                child.translationX = waveShift * (1f - cleanSuction) + desiredShiftX * cleanSuction
 
-                // Dreht sich gerade Richtung Auge heraus, wächst spürbar mit Finger-Nähe nach links
+                // Vertikaler Bogen „außen rum“: schwebt deutlich ÜBER dem Daumen (oder darunter, falls ganz oben)
+                val arcDirY = if (child.top < dp(72)) 1f else -1f
+                child.translationY = arcDirY * arcLiftPx * cleanSuction
+
                 child.rotationX = baseRotX * (1f - cleanSuction)
-                val targetCapScale = (if (textWidth > containerW * 0.44f) 1.18f else 1.30f) + (prox * 0.10f)
+                val targetCapScale = (if (textWidth > containerW * 0.44f) 1.18f else 1.28f) + (prox * 0.08f)
                 val capScale = baseDepthScale * (1f - cleanSuction) + targetCapScale * cleanSuction
                 val finalScale = maxOf(baseDepthScale + waveScaleAdd, capScale)
                 child.scaleX = finalScale
                 child.scaleY = finalScale
 
-                child.alpha = (baseDepthAlpha * (1f - cleanSuction) + 1f * cleanSuction).coerceIn(0.45f, 1f)
+                child.alpha = (baseDepthAlpha * (1f - cleanSuction) + 1f * cleanSuction).coerceIn(0.55f, 1f)
                 blendTextColor(child, palette.capturedText, cleanSuction)
-                // Eingesaugte App bleibt immer gestochen scharf!
                 setRowBlur(child, 0f)
             } else {
-                val dir = if (leftHanded) 0.55f else 1.15f
-                val waveShift = lift * listWavePullPx * dir * (1f - mNorm * 0.58f)
+                val waveShift = lift * listWavePullPx * waveDir * (1f - mNorm * 0.58f)
                 child.translationX = baseArcX + waveShift
+
+                val partY = if (bestChildIndex != -1 && mNorm > 0.02f) {
+                    val rowGap = i - bestChildIndex
+                    when {
+                        rowGap < 0 -> -dp(14).toFloat() * mNorm * gaussian
+                        rowGap > 0 -> dp(12).toFloat() * mNorm * gaussian
+                        else -> 0f
+                    }
+                } else {
+                    0f
+                }
+                child.translationY = partY
+
                 child.rotationX = baseRotX * (1f - lift * 0.45f)
 
                 val scale = baseDepthScale + waveScaleAdd * (1f - mNorm * 0.65f)
@@ -1113,7 +1163,6 @@ class MainActivity : AppCompatActivity() {
                 child.alpha = (baseDepthAlpha * (1f - wNorm) + targetFocusAlpha * wNorm).coerceIn(0.13f, 1f)
                 restoreBaseTextColor(child)
 
-                // Dynamischer Tiefenschärfe-Blur je weiter der Finger nach links zieht & je weiter die Zeile weg ist
                 val blurStrength = if (blurAllowed) {
                     val distFactor = (1f - gaussian * 0.85f).coerceIn(0.15f, 1f)
                     val proxFactor = ((prox - 0.10f) * 1.45f).coerceIn(0f, 1f)
@@ -1125,6 +1174,50 @@ class MainActivity : AppCompatActivity() {
                 setRowBlur(child, blurStrength)
             }
         }
+    }
+
+    private fun updateLetterLoupe(
+        wNorm: Float,
+        mNorm: Float,
+        containerW: Float,
+        listH: Float,
+        leftHanded: Boolean
+    ) {
+        if (!::letterLoupeView.isInitialized) return
+        val loupeVis = (wNorm * (1f - mNorm * 1.35f)).coerceIn(0f, 1f)
+        val ch = scrubberView.currentSectionChar
+        if (ch != null) letterLoupeView.setLetter(ch)
+
+        if (loupeVis <= 0.02f) {
+            if (letterLoupeView.visibility != View.GONE) {
+                letterLoupeView.alpha = 0f
+                letterLoupeView.visibility = View.GONE
+            }
+            return
+        }
+
+        if (letterLoupeView.visibility != View.VISIBLE) {
+            letterLoupeView.visibility = View.VISIBLE
+        }
+
+        val loupeW = if (letterLoupeView.width > 0) letterLoupeView.width.toFloat() else dp(74).toFloat()
+        val loupeH = if (letterLoupeView.height > 0) letterLoupeView.height.toFloat() else dp(74).toFloat()
+        val marginFromEdge = dp(92).toFloat()
+
+        val targetX = if (leftHanded) {
+            marginFromEdge.coerceAtMost((containerW - loupeW - dp(16)).coerceAtLeast(0f))
+        } else {
+            (containerW - marginFromEdge - loupeW).coerceAtLeast(dp(16).toFloat())
+        }
+        val targetY = (activeFingerY - loupeH * 0.5f - dp(22))
+            .coerceIn(dp(8).toFloat(), (listH - loupeH - dp(24)).coerceAtLeast(dp(8).toFloat()))
+
+        letterLoupeView.translationX = targetX
+        letterLoupeView.translationY = targetY
+        val sc = 0.72f + 0.28f * loupeVis
+        letterLoupeView.scaleX = sc
+        letterLoupeView.scaleY = sc
+        letterLoupeView.alpha = loupeVis
     }
 
     private fun setRowBlur(view: View, radius: Float) {
@@ -2143,17 +2236,21 @@ class MainActivity : AppCompatActivity() {
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
                         typeface = UiKit.monoTypeface(this@MainActivity, bold = true)
                         letterSpacing = 0.16f
-                        setPadding(dp(24), dp(14), dp(14), dp(3))
                     }
                     val col = if (row.isFavoriteHeader) palette.accent else palette.headerText
+                    val leftHand = prefs.leftHandedMode
+                    tv.setPadding(if (leftHand) dp(14) else dp(24), dp(14), if (leftHand) dp(24) else dp(14), dp(3))
                     tv.text = row.title
                     tv.setTextColor(col)
                     tv.tag = col
-                    tv.gravity = if (prefs.centerAlign) Gravity.CENTER_HORIZONTAL else Gravity.START
+                    tv.gravity = when {
+                        prefs.centerAlign -> Gravity.CENTER_HORIZONTAL
+                        leftHand -> Gravity.END
+                        else -> Gravity.START
+                    }
                     tv
                 }
                 is ListRow.Spacer -> {
-                    // Kein starrer Strich mehr – nur sauberer dunkler Weißraum zwischen Favoriten & A-Z
                     convertView ?: View(this@MainActivity).apply {
                         background = null
                         layoutParams = AbsListView.LayoutParams(
@@ -2167,8 +2264,9 @@ class MainActivity : AppCompatActivity() {
                         background = null
                     }
                     val padV = dp(prefs.rowPaddingDp)
+                    val leftHand = prefs.leftHandedMode
                     val col = if (row.isFavoriteSection) palette.favText else palette.appText
-                    tv.setPadding(dp(24), padV, dp(14), padV)
+                    tv.setPadding(if (leftHand) dp(14) else dp(24), padV, if (leftHand) dp(24) else dp(14), padV)
                     tv.text = row.entry.label
                     tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.textSizeSp)
                     tv.typeface = UiKit.typefaceFor(this@MainActivity, prefs.fontStyle, bold = row.isFavoriteSection)
@@ -2176,7 +2274,11 @@ class MainActivity : AppCompatActivity() {
                     tv.letterSpacing = if (prefs.fontStyle == 0) -0.01f else 0f
                     tv.setTextColor(col)
                     tv.tag = col
-                    tv.gravity = if (prefs.centerAlign) Gravity.CENTER_HORIZONTAL else Gravity.START
+                    tv.gravity = when {
+                        prefs.centerAlign -> Gravity.CENTER_HORIZONTAL
+                        leftHand -> Gravity.END
+                        else -> Gravity.START
+                    }
                     tv
                 }
                 is ListRow.Hint -> {
@@ -2190,12 +2292,17 @@ class MainActivity : AppCompatActivity() {
                     tv.text = row.text
                     tv.setTextColor(palette.metaText)
                     tv.tag = palette.metaText
-                    tv.gravity = if (prefs.centerAlign) Gravity.CENTER_HORIZONTAL else Gravity.START
+                    tv.gravity = when {
+                        prefs.centerAlign -> Gravity.CENTER_HORIZONTAL
+                        prefs.leftHandedMode -> Gravity.END
+                        else -> Gravity.START
+                    }
                     tv
                 }
             }
             view.rotationX = 0f
             view.translationX = 0f
+            view.translationY = 0f
             view.scaleX = 1f
             view.scaleY = 1f
             view.alpha = 1f

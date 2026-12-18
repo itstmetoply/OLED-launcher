@@ -167,6 +167,17 @@ class OledNotificationService : NotificationListenerService() {
             }
         }
 
+        fun isServiceDeclared(context: Context): Boolean {
+            return try {
+                val intent = android.content.Intent("android.service.notification.NotificationListenerService")
+                intent.setPackage(context.packageName)
+                val resolved = context.packageManager.queryIntentServices(intent, 0)
+                resolved.isNotEmpty()
+            } catch (_: Exception) {
+                false
+            }
+        }
+
         fun isAccessEnabled(context: Context): Boolean {
             val flat = Settings.Secure.getString(
                 context.contentResolver,

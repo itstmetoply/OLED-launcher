@@ -5,6 +5,7 @@ import android.app.role.RoleManager
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -12,6 +13,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -19,6 +21,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -26,26 +29,46 @@ import androidx.core.view.WindowInsetsCompat
 
 class SettingsActivity : AppCompatActivity() {
 
+    private enum class Page(val title: String, val subtitle: String) {
+        HUB("Einstellungen", "OLED LAUNCHER · V5.5"),
+        AOD("Always-On & Uhr", "UHR · LICHTSTÄRKE · 3D-TROMMEL"),
+        DESIGN("Design & Typografie", "FARBEN · SCHRIFT · EFFEKTE"),
+        CONTROL("Bedienung & Linkshänder", "EINHAND · MAGNET · GESTEN"),
+        NOTIF("Benachrichtigungen", "AOD-ÜBERSICHT · FILTER"),
+        MODES("Modi & Achtsamkeit", "NACHT · FOKUS · BREMSE"),
+        SYSTEM("Apps & System", "VERSTECKTE APPS · BACKUP")
+    }
+
     private lateinit var prefs: LauncherPrefs
     private lateinit var repository: AppRepository
 
     private lateinit var scrollView: ScrollView
     private lateinit var rootContainer: LinearLayout
-    private lateinit var previewTitle: TextView
-    private lateinit var previewDotClock: DotClockView
-    private lateinit var previewStackedClock: StackedClockView
-    private lateinit var previewTextClock: TextView
-    private lateinit var previewApp1: TextView
-    private lateinit var previewApp2: TextView
-    private lateinit var anchorSubtitle: TextView
-    private lateinit var nightHoursSubtitle: TextView
-    private lateinit var hiddenAppsTitle: TextView
-    private lateinit var pausedAppsTitle: TextView
-    private lateinit var focusBlockedTitle: TextView
-    private lateinit var swipeLeftSubtitle: TextView
-    private lateinit var swipeRightSubtitle: TextView
-    private lateinit var clockDoubleTapSubtitle: TextView
-    private lateinit var notifAccessSubtitle: TextView
+    private lateinit var headerTitle: TextView
+    private lateinit var headerSubtitle: TextView
+    private lateinit var pageContent: LinearLayout
+
+    private var currentPage: Page = Page.HUB
+    private var topSafePx: Int = 0
+    private var bottomSafePx: Int = 0
+
+    private var previewTitle: TextView? = null
+    private var previewDotClock: DotClockView? = null
+    private var previewStackedClock: StackedClockView? = null
+    private var previewTextClock: TextView? = null
+    private var previewApp1: TextView? = null
+    private var previewApp2: TextView? = null
+
+    private var anchorSubtitle: TextView? = null
+    private var nightHoursSubtitle: TextView? = null
+    private var hiddenAppsTitle: TextView? = null
+    private var pausedAppsTitle: TextView? = null
+    private var focusBlockedTitle: TextView? = null
+    private var swipeLeftSubtitle: TextView? = null
+    private var swipeRightSubtitle: TextView? = null
+    private var clockDoubleTapSubtitle: TextView? = null
+    private var notifStatusTitle: TextView? = null
+    private var notifStatusSubtitle: TextView? = null
 
     private val accentSwitches = mutableListOf<OledSwitchView>()
     private val accentSliders = mutableListOf<SeekBar>()
@@ -77,7 +100,7 @@ class SettingsActivity : AppCompatActivity() {
                 val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                 if (raw != null && prefs.importFromJson(raw)) {
                     Toast.makeText(this, "Backup wiederhergestellt", Toast.LENGTH_SHORT).show()
-                    recreate()
+                    renderPage(Page.HUB, animate = false)
                 } else {
                     Toast.makeText(this, "Ungültige Backup-Datei", Toast.LENGTH_SHORT).show()
                 }
@@ -92,18 +115,33 @@ class SettingsActivity : AppCompatActivity() {
         repository = AppRepository(this, prefs)
 
         UiKit.applyOledSystemBars(this, prefs.hideStatusBar)
-        setContentView(buildUi())
-        refreshDynamicUi()
+        setContentView(buildShell())
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (currentPage != Page.HUB) {
+                    renderPage(Page.HUB, animate = true)
+                } else {
+                    finish()
+                }
+            }
+        })
+
+        renderPage(Page.HUB, animate = false)
     }
 
     override fun onResume() {
         super.onResume()
-        if (::notifAccessSubtitle.isInitialized) {
-            refreshDynamicUi()
+        if (::pageContent.isInitialized) {
+            if (currentPage == Page.HUB || currentPage == Page.NOTIF) {
+                renderPage(currentPage, animate = false)
+            } else {
+                refreshDynamicUi()
+            }
         }
     }
 
-    private fun buildUi(): View {
+    private fun buildShell(): View {
         scrollView = ScrollView(this).apply {
             setBackgroundColor(UiKit.BG_OLED)
             clipToPadding = false
@@ -123,7 +161,7 @@ class SettingsActivity : AppCompatActivity() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(4), 0, dp(18))
+            setPadding(0, dp(4), 0, dp(16))
         }
 
         val backBtn = FrameLayout(this).apply {
@@ -137,87 +175,129 @@ class SettingsActivity : AppCompatActivity() {
                     Gravity.CENTER
                 )
             )
-            setOnClickListener { finish() }
+            setOnClickListener {
+                if (currentPage != Page.HUB) {
+                    renderPage(Page.HUB, animate = true)
+                } else {
+                    finish()
+                }
+            }
         }
 
         val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        titleCol.addView(TextView(this).apply {
-            text = "Einstellungen"
+        headerTitle = TextView(this).apply {
+            text = Page.HUB.title
             setTextColor(UiKit.TEXT_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
             typeface = UiKit.typefaceFor(this@SettingsActivity, 0, bold = false)
-        })
-        titleCol.addView(TextView(this).apply {
-            text = "OLED LAUNCHER · AOD NOTIF V5.4"
+        }
+        headerSubtitle = TextView(this).apply {
+            text = Page.HUB.subtitle
             setTextColor(UiKit.TEXT_MUTED)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
             typeface = UiKit.monoTypeface(this@SettingsActivity, bold = false)
             letterSpacing = 0.12f
-        })
+        }
+        titleCol.addView(headerTitle)
+        titleCol.addView(headerSubtitle)
 
         header.addView(backBtn)
         header.addView(titleCol)
+
+        pageContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
         rootContainer.addView(header)
+        rootContainer.addView(pageContent)
+        scrollView.addView(rootContainer)
 
-        // Live-Vorschau-Karte
-        val previewCard = createCard().apply {
-            setPadding(dp(18), dp(16), dp(18), dp(14))
+        ViewCompat.setOnApplyWindowInsetsListener(scrollView) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            topSafePx = maxOf(bars.top, cutout.top)
+            bottomSafePx = bars.bottom
+            rootContainer.setPadding(dp(18), topSafePx + dp(14), dp(18), bottomSafePx + dp(36))
+            insets
         }
-        previewTitle = TextView(this).apply {
-            text = "LIVE-VORSCHAU · UHR IMMER AM HELLSTEN"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-            typeface = UiKit.monoTypeface(this@SettingsActivity, bold = true)
-            letterSpacing = 0.14f
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, 0, 0, dp(12))
-        }
-        previewDotClock = DotClockView(this).apply {
-            setCompactScale(0.62f)
-            setTime("22:50")
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                bottomMargin = dp(10)
-            }
-        }
-        previewStackedClock = StackedClockView(this).apply {
-            setCompactScale(0.56f)
-            setTime("22:50")
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                bottomMargin = dp(10)
-            }
-        }
-        previewTextClock = TextView(this).apply {
-            text = "22:50"
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, 0, 0, dp(8))
-        }
-        previewApp1 = TextView(this).apply { text = "Kamera" }
-        previewApp2 = TextView(this).apply { text = "Nachrichten" }
-        previewCard.addView(previewTitle)
-        previewCard.addView(previewDotClock)
-        previewCard.addView(previewStackedClock)
-        previewCard.addView(previewTextClock)
-        previewCard.addView(previewApp1)
-        previewCard.addView(previewApp2)
-        rootContainer.addView(previewCard)
 
-        // Sektion 1: Modi & Fokus
-        rootContainer.addView(createSectionLabel("MODI & FOKUS"))
-        val modeCard = createCard()
+        return scrollView
+    }
+
+    private fun clearPageRefs() {
+        previewTitle = null
+        previewDotClock = null
+        previewStackedClock = null
+        previewTextClock = null
+        previewApp1 = null
+        previewApp2 = null
+        anchorSubtitle = null
+        nightHoursSubtitle = null
+        hiddenAppsTitle = null
+        pausedAppsTitle = null
+        focusBlockedTitle = null
+        swipeLeftSubtitle = null
+        swipeRightSubtitle = null
+        clockDoubleTapSubtitle = null
+        notifStatusTitle = null
+        notifStatusSubtitle = null
+        accentSwitches.clear()
+        accentSliders.clear()
+        swatchViews.clear()
+        fontChipViews.clear()
+        clockChipViews.clear()
+        modeChipViews.clear()
+    }
+
+    private fun renderPage(page: Page, animate: Boolean) {
+        currentPage = page
+        headerTitle.text = page.title
+        headerSubtitle.text = page.subtitle
+
+        clearPageRefs()
+        pageContent.removeAllViews()
+
+        when (page) {
+            Page.HUB -> buildHubPage(pageContent)
+            Page.AOD -> buildAodPage(pageContent)
+            Page.DESIGN -> buildDesignPage(pageContent)
+            Page.CONTROL -> buildControlPage(pageContent)
+            Page.NOTIF -> buildNotifPage(pageContent)
+            Page.MODES -> buildModesPage(pageContent)
+            Page.SYSTEM -> buildSystemPage(pageContent)
+        }
+
+        refreshDynamicUi()
+        scrollView.scrollTo(0, 0)
+
+        if (animate) {
+            pageContent.alpha = 0f
+            pageContent.translationY = dp(10).toFloat()
+            pageContent.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(170L)
+                .setInterpolator(DecelerateInterpolator(2f))
+                .start()
+        }
+    }
+
+    private fun buildHubPage(container: LinearLayout) {
+        container.addView(buildPreviewCard())
+
+        container.addView(createSectionLabel("SCHNELLZUGRIFF"))
+        val quickCard = createCard()
 
         val modeBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
         modeBox.addView(createRowTitle("Aktiver Modus"))
-        modeBox.addView(createRowSubtitle("Alltag, Fokus (eigene Favoriten, ohne Ablenkung) oder Nacht (OLED-Rotlicht). Auch per Doppeltipp auf die Uhr."))
+        modeBox.addView(createRowSubtitle("Alltag, Fokus oder blendfreies Nacht-Rotlicht (auch per Doppeltipp auf die Uhr)."))
         val modeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(12), 0, dp(2))
@@ -241,196 +321,81 @@ class SettingsActivity : AppCompatActivity() {
             modeRow.addView(chip)
         }
         modeBox.addView(modeRow)
-        modeCard.addView(modeBox)
-        modeCard.addView(createInnerDivider())
+        quickCard.addView(modeBox)
+        quickCard.addView(createInnerDivider())
 
-        modeCard.addView(
+        quickCard.addView(
             createToggleRow(
-                "Automatischer Nacht-Rotlicht-Zeitplan",
-                "Wechselt abends automatisch in gedimmtes Tiefrot – blendfrei im Dunkeln.",
-                prefs.autoNightEnabled
+                "Linkshänder-Modus",
+                "Spiegelt A–Z-Rad nach links, App-Namen nach rechts & dreht Magnet und Lupe sauber um.",
+                prefs.leftHandedMode
             ) {
-                prefs.autoNightEnabled = it
+                prefs.leftHandedMode = it
                 refreshDynamicUi()
             }
         )
-        modeCard.addView(createInnerDivider())
+        container.addView(quickCard)
 
-        val (nightHoursRow, nightHoursSub) = createActionRow("Nacht-Zeitfenster", "") {
-            showNightHoursSheet()
+        container.addView(createSectionLabel("KATEGORIEN"))
+        val catCard = createCard()
+
+        val clockName = UiKit.CLOCK_OPTIONS.firstOrNull { it.first == prefs.clockStyle }?.second ?: "AOD"
+        val aodSummary = "Uhr: $clockName · Dimmung ${prefs.ambientDimPercent}% · 3D ${if (prefs.curved3dEnabled) "An" else "Aus"}"
+        catCard.addView(createCategoryRow(IconType.CLOCK, "Always-On & Uhr", aodSummary) {
+            renderPage(Page.AOD, animate = true)
+        })
+        catCard.addView(createInnerDivider())
+
+        val fontName = UiKit.FONT_OPTIONS.firstOrNull { it.first == prefs.fontStyle }?.second ?: "Space"
+        val designSummary = "$fontName · ${prefs.textSizeSp.toInt()}sp · Blur ${if (prefs.blurEnabled) "An" else "Aus"}"
+        catCard.addView(createCategoryRow(IconType.PALETTE, "Design & Typografie", designSummary) {
+            renderPage(Page.DESIGN, animate = true)
+        })
+        catCard.addView(createInnerDivider())
+
+        val handStr = if (prefs.leftHandedMode) "Linkshänder" else "Rechtshänder"
+        val ctrlSummary = "$handStr · Top 8 ${if (prefs.useDynamicFavorites) "An" else "Aus"} · Gesten & Suche"
+        catCard.addView(createCategoryRow(IconType.HAND, "Bedienung & Gesten", ctrlSummary) {
+            renderPage(Page.CONTROL, animate = true)
+        })
+        catCard.addView(createInnerDivider())
+
+        val notifSummary = when {
+            !OledNotificationService.isServiceDeclared(this) -> "Manifest fehlt – antippen zum Prüfen"
+            !OledNotificationService.isAccessEnabled(this) -> "Zugriff noch nicht freigegeben"
+            prefs.notifEnabled -> "Aktiv · ${if (prefs.notifShowPreview) "Textvorschau" else "Kompakte Chips"}"
+            else -> "Deaktiviert"
         }
-        nightHoursSubtitle = nightHoursSub
-        modeCard.addView(nightHoursRow)
-        modeCard.addView(createInnerDivider())
+        catCard.addView(createCategoryRow(IconType.BELL, "Benachrichtigungen", notifSummary) {
+            renderPage(Page.NOTIF, animate = true)
+        })
+        catCard.addView(createInnerDivider())
 
-        modeCard.addView(
-            createToggleRow(
-                "Automatisches Akku-Notprogramm (≤ 15%)",
-                "Aktiviert bei niedrigem Akku automatisch Zen-Modus, extra Dimmung & schaltet Blur ab.",
-                prefs.autoBatteryEco
-            ) { prefs.autoBatteryEco = it }
-        )
-        modeCard.addView(createInnerDivider())
+        val modeSummary = "${prefs.modeDisplayName()} · Nacht-Plan ${if (prefs.autoNightEnabled) "An" else "Aus"} · Bremse ${prefs.pauseSeconds}s"
+        catCard.addView(createCategoryRow(IconType.MOON, "Modi & Achtsamkeit", modeSummary) {
+            renderPage(Page.MODES, animate = true)
+        })
+        catCard.addView(createInnerDivider())
 
-        val (anchorRow, anchorSub) = createActionRow("Tages-Anker unter der Uhr", "") {
-            showAnchorSheet()
-        }
-        anchorSubtitle = anchorSub
-        modeCard.addView(anchorRow)
-        rootContainer.addView(modeCard)
+        val sysSummary = "${prefs.getHiddenApps().size} versteckt · JSON-Backup · Standard-Launcher"
+        catCard.addView(createCategoryRow(IconType.APPS, "Apps & System", sysSummary) {
+            renderPage(Page.SYSTEM, animate = true)
+        })
 
-        // Sektion 1b: Benachrichtigungen unter der Uhr
-        rootContainer.addView(createSectionLabel("BENACHRICHTIGUNGEN (AOD)"))
-        val notifCard = createCard()
+        container.addView(catCard)
+    }
 
-        val (notifAccessRow, notifAccessSub) = createActionRow(
-            "Benachrichtigungszugriff",
-            ""
-        ) {
-            try {
-                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-            } catch (_: Exception) {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
-            }
-        }
-        notifAccessSubtitle = notifAccessSub
-        notifCard.addView(notifAccessRow)
-        notifCard.addView(createInnerDivider())
-
-        notifCard.addView(
-            createToggleRow(
-                "Übersicht unter der Uhr anzeigen",
-                "Zeigt gefilterte Benachrichtigungen dezent unter Datum & Akku (Tippen öffnet Details).",
-                prefs.notifEnabled
-            ) { prefs.notifEnabled = it }
-        )
-        notifCard.addView(createInnerDivider())
-
-        notifCard.addView(
-            createToggleRow(
-                "1-Zeilen-Textvorschau statt Chips",
-                "Aus = kompakte Chips (WhatsApp 2), An = kurze Nachrichtenvorschau direkt unter der Uhr.",
-                prefs.notifShowPreview
-            ) { prefs.notifShowPreview = it }
-        )
-        notifCard.addView(createInnerDivider())
-
-        notifCard.addView(
-            createToggleRow(
-                "Messenger & Anrufe",
-                "WhatsApp, Signal, Telegram, SMS, Discord und verpasste Anrufe.",
-                prefs.notifCatMessenger
-            ) { prefs.notifCatMessenger = it }
-        )
-        notifCard.addView(createInnerDivider())
-
-        notifCard.addView(
-            createToggleRow(
-                "Social Media",
-                "Instagram, TikTok, Reddit, Snapchat, Facebook, X und YouTube.",
-                prefs.notifCatSocial
-            ) { prefs.notifCatSocial = it }
-        )
-        notifCard.addView(createInnerDivider())
-
-        notifCard.addView(
-            createToggleRow(
-                "E-Mail & Termine",
-                "Gmail, Outlook, Mail-Apps und Kalender-Erinnerungen.",
-                prefs.notifCatMail
-            ) { prefs.notifCatMail = it }
-        )
-        notifCard.addView(createInnerDivider())
-
-        notifCard.addView(
-            createToggleRow(
-                "Sonstige Apps",
-                "Banking, Pakete, News und alle weiteren Apps.",
-                prefs.notifCatOther
-            ) { prefs.notifCatOther = it }
-        )
-        notifCard.addView(createInnerDivider())
-
-        notifCard.addView(
-            createToggleRow(
-                "Im Fokus-Modus nur Messenger & Termine",
-                "Blendet Social Media und sonstige Benachrichtigungen im Fokus-Modus automatisch aus.",
-                prefs.notifFocusFilter
-            ) { prefs.notifFocusFilter = it }
-        )
-        notifCard.addView(createInnerDivider())
-
-        val (notifAppsRow, _) = createActionRow(
-            "Einzelne Apps erlauben / stummschalten",
-            "Überschreibt die Kategorie-Filter gezielt pro App."
-        ) { showAppNotifRulesSheet() }
-        notifCard.addView(notifAppsRow)
-        rootContainer.addView(notifCard)
-
-        // Sektion 2: Always-On Display & Lichtstärke
-        rootContainer.addView(createSectionLabel("ALWAYS-ON & LICHTSTÄRKE"))
-        val aodCard = createCard()
-
-        aodCard.addView(
-            createToggleRow(
-                "3D-Trommel & Organische Kurve",
-                "Dreht App-Liste und A–Z-Leiste oben und unten weich ins Display hinein statt starrer Linien.",
-                prefs.curved3dEnabled
-            ) { prefs.curved3dEnabled = it }
-        )
-        aodCard.addView(createInnerDivider())
-
-        aodCard.addView(
-            createToggleRow(
-                "Pure-AOD / Zen-Modus",
-                "Optional: Blendet im Ruhezustand die A–Z-Liste aus und zeigt nur Uhr & Favoriten.",
-                prefs.zenMode
-            ) { prefs.zenMode = it }
-        )
-        aodCard.addView(createInnerDivider())
-
-        aodCard.addView(
-            createToggleRow(
-                "Statusleiste verstecken",
-                "Blendet die obere Systemleiste samt doppelter Uhr komplett aus (Wisch von oben zeigt sie kurz).",
-                prefs.hideStatusBar
-            ) {
-                prefs.hideStatusBar = it
-                UiKit.applyOledSystemBars(this, it)
-            }
-        )
-        aodCard.addView(createInnerDivider())
-
-        aodCard.addView(
-            createToggleRow(
-                "OLED Pixel-Shift (Einbrennschutz)",
-                "Verschiebt die helle Uhr jede Minute unmerklich um 2 dp auf einer kleinen Kreisbahn.",
-                prefs.pixelShiftEnabled
-            ) { prefs.pixelShiftEnabled = it }
-        )
-        aodCard.addView(createInnerDivider())
-
-        aodCard.addView(
-            createSliderRow(
-                title = "Umgebungs-Dimmung (alles außer Uhr)",
-                subtitle = "Hält die Uhr als hellsten Anker und dimmt App-Liste, Datum und Icons gezielt herunter.",
-                min = 25,
-                max = 100,
-                initial = prefs.ambientDimPercent,
-                unit = "%"
-            ) { value ->
-                prefs.ambientDimPercent = value
-                refreshDynamicUi()
-            }
-        )
-        aodCard.addView(createInnerDivider())
+    private fun buildAodPage(container: LinearLayout) {
+        container.addView(buildPreviewCard())
+        container.addView(createSectionLabel("UHR & DARSTELLUNG"))
+        val card = createCard()
 
         val clockBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
         clockBox.addView(createRowTitle("Uhr-Stil"))
-        clockBox.addView(createRowSubtitle("Große AOD-Uhr, 5×7-Dot-Matrix, Clean oder Kompakt."))
+        clockBox.addView(createRowSubtitle("Große gestapelte AOD-Uhr, 5×7-Dot-Matrix, Clean oder Kompakt."))
         val clockChipRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(12), 0, dp(2))
@@ -454,40 +419,96 @@ class SettingsActivity : AppCompatActivity() {
             clockChipRow.addView(chip)
         }
         clockBox.addView(clockChipRow)
-        aodCard.addView(clockBox)
-        aodCard.addView(createInnerDivider())
+        card.addView(clockBox)
+        card.addView(createInnerDivider())
 
-        aodCard.addView(
+        card.addView(
+            createSliderRow(
+                title = "Umgebungs-Dimmung (alles außer Uhr)",
+                subtitle = "Hält die Uhr als hellsten Anker und dimmt App-Liste, Datum und Icons gezielt ab.",
+                min = 25,
+                max = 100,
+                initial = prefs.ambientDimPercent,
+                unit = "%"
+            ) { value ->
+                prefs.ambientDimPercent = value
+                refreshDynamicUi()
+            }
+        )
+        card.addView(createInnerDivider())
+
+        card.addView(
+            createToggleRow(
+                "3D-Trommel & Organische Kurve",
+                "Dreht App-Liste und A–Z-Rad oben und unten weich ins Display hinein.",
+                prefs.curved3dEnabled
+            ) { prefs.curved3dEnabled = it }
+        )
+        card.addView(createInnerDivider())
+
+        card.addView(
+            createToggleRow(
+                "Statusleiste verstecken",
+                "Blendet die obere Systemleiste samt doppelter Uhr aus (Wisch von oben zeigt sie kurz).",
+                prefs.hideStatusBar
+            ) {
+                prefs.hideStatusBar = it
+                UiKit.applyOledSystemBars(this, it)
+            }
+        )
+        card.addView(createInnerDivider())
+
+        card.addView(
+            createToggleRow(
+                "OLED Pixel-Shift (Einbrennschutz)",
+                "Verschiebt die helle Uhr jede Minute unmerklich um 2 dp auf einer Kreisbahn.",
+                prefs.pixelShiftEnabled
+            ) { prefs.pixelShiftEnabled = it }
+        )
+        card.addView(createInnerDivider())
+
+        card.addView(
+            createToggleRow(
+                "Pure-AOD / Zen-Modus",
+                "Zeigt im Ruhezustand nur Uhr und Favoriten. Die volle Liste erscheint per A–Z-Rad.",
+                prefs.zenMode
+            ) { prefs.zenMode = it }
+        )
+        card.addView(createInnerDivider())
+
+        card.addView(
             createToggleRow(
                 "Uhr & Datum anzeigen",
-                "Zentrierte Uhr, Datum und Akkulinie im oberen Bereich einblenden.",
+                "Zentrierte Uhr und Datumszeile oben einblenden.",
                 prefs.showClock
             ) {
                 prefs.showClock = it
                 refreshDynamicUi()
             }
         )
-        aodCard.addView(createInnerDivider())
+        card.addView(createInnerDivider())
 
-        aodCard.addView(
+        card.addView(
             createToggleRow(
                 "Akkustand & Instrumentenlinie",
                 "Zeigt Ladestand und hauchdünne Akkulinie unter dem Datum.",
                 prefs.showBattery
             ) { prefs.showBattery = it }
         )
-        rootContainer.addView(aodCard)
+        container.addView(card)
+    }
 
-        // Sektion 3: Design & Typografie
-        rootContainer.addView(createSectionLabel("DESIGN & TYPOGRAFIE"))
-        val styleCard = createCard()
+    private fun buildDesignPage(container: LinearLayout) {
+        container.addView(buildPreviewCard())
+        container.addView(createSectionLabel("FARBE, SCHRIFT & TIEFE"))
+        val card = createCard()
 
         val accentBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
         accentBox.addView(createRowTitle("Akzentfarbe"))
-        accentBox.addView(createRowSubtitle("Wirkt auf Schalter, Favoriten, Uhr-Punkt & die A–Z-Magnetwelle."))
+        accentBox.addView(createRowSubtitle("Für Schalter, Favoriten, Uhr-Punkt, Lupe und A–Z-Rad."))
         val swatchRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(12), 0, dp(2))
@@ -509,8 +530,8 @@ class SettingsActivity : AppCompatActivity() {
             swatchRow.addView(outer)
         }
         accentBox.addView(swatchRow)
-        styleCard.addView(accentBox)
-        styleCard.addView(createInnerDivider())
+        card.addView(accentBox)
+        card.addView(createInnerDivider())
 
         val fontBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -541,13 +562,13 @@ class SettingsActivity : AppCompatActivity() {
             chipRow.addView(chip)
         }
         fontBox.addView(chipRow)
-        styleCard.addView(fontBox)
-        styleCard.addView(createInnerDivider())
+        card.addView(fontBox)
+        card.addView(createInnerDivider())
 
-        styleCard.addView(
+        card.addView(
             createSliderRow(
                 title = "Schriftgröße",
-                subtitle = "Textgröße der App-Namen im unteren Daumenbereich.",
+                subtitle = "Textgröße der App-Namen.",
                 min = 13,
                 max = 28,
                 initial = prefs.textSizeSp.toInt(),
@@ -557,12 +578,12 @@ class SettingsActivity : AppCompatActivity() {
                 refreshDynamicUi()
             }
         )
-        styleCard.addView(createInnerDivider())
+        card.addView(createInnerDivider())
 
-        styleCard.addView(
+        card.addView(
             createSliderRow(
                 title = "Zeilenabstand",
-                subtitle = "Größerer Abstand macht das Treffen mit dem Daumen entspannter.",
+                subtitle = "Mehr Abstand macht das Treffen mit dem Daumen entspannter.",
                 min = 4,
                 max = 18,
                 initial = prefs.rowPaddingDp,
@@ -572,86 +593,90 @@ class SettingsActivity : AppCompatActivity() {
                 refreshDynamicUi()
             }
         )
-        styleCard.addView(createInnerDivider())
+        card.addView(createInnerDivider())
 
-        styleCard.addView(
+        card.addView(
             createToggleRow(
                 "App-Liste zentrieren",
-                "Richtet alle App-Namen mittig passend zur zentrierten AOD-Uhr aus.",
+                "Richtet alle App-Namen mittig aus (sonst automatisch gegenüber der A–Z-Leiste).",
                 prefs.centerAlign
             ) {
                 prefs.centerAlign = it
                 refreshDynamicUi()
             }
         )
-        styleCard.addView(createInnerDivider())
+        card.addView(createInnerDivider())
 
-        styleCard.addView(
+        card.addView(
+            createToggleRow(
+                "Tiefenschärfe-Blur (GPU)",
+                "Zeichnet Nachbar-Apps beim Rüberziehen sowie den Hintergrund hinter Menüs weich.",
+                prefs.blurEnabled
+            ) { prefs.blurEnabled = it }
+        )
+        card.addView(createInnerDivider())
+
+        card.addView(
             createToggleRow(
                 "Taktiles Touch-Licht (GPU)",
                 "Optionaler Lichtkegel unter dem Finger (aus = maximal stromsparend).",
                 prefs.touchGlowEnabled
             ) { prefs.touchGlowEnabled = it }
         )
-        styleCard.addView(createInnerDivider())
+        container.addView(card)
+    }
 
-        styleCard.addView(
+    private fun buildControlPage(container: LinearLayout) {
+        container.addView(createSectionLabel("EINHAND & MAGNET"))
+        val handCard = createCard()
+
+        handCard.addView(
             createToggleRow(
-                "Tiefenschärfe-Blur (GPU)",
-                "Zeichnet Nachbar-Apps beim Rüberziehen mit dem Finger sowie hinter Menüs weich.",
-                prefs.blurEnabled
-            ) { prefs.blurEnabled = it }
-        )
-        rootContainer.addView(styleCard)
-
-        // Sektion 4: Magnet, Gesten & Ergonomie
-        rootContainer.addView(createSectionLabel("MAGNET, GESTEN & ERGONOMIE"))
-        val navCard = createCard()
-
-        navCard.addView(
-            createToggleRow(
-                "Linkshänder-Spiegelung",
-                "Spiegelt das A–Z-Rad an den linken Rand (Magnet greift ab einem Drittel nach innen).",
+                "Linkshänder-Modus (Vollspiegelung)",
+                "A–Z-Rad & Header-Icons links, App-Namen rechtsbündig, Lupe und Magnet nach rechts/oben gespiegelt.",
                 prefs.leftHandedMode
             ) { prefs.leftHandedMode = it }
         )
-        navCard.addView(createInnerDivider())
+        handCard.addView(createInnerDivider())
 
-        navCard.addView(
+        handCard.addView(
             createToggleRow(
                 "Haptisches Feedback",
                 "Trockener Klick bei jedem Buchstaben und beim Einrasten des App-Magneten.",
                 prefs.hapticFeedback
             ) { prefs.hapticFeedback = it }
         )
-        navCard.addView(createInnerDivider())
+        handCard.addView(createInnerDivider())
 
-        navCard.addView(
-            createToggleRow(
-                "Einzeltreffer sofort starten",
-                "Öffnet die App direkt, sobald in der Suche nur noch ein Treffer passt.",
-                prefs.autoLaunchSingleResult
-            ) { prefs.autoLaunchSingleResult = it }
-        )
-        navCard.addView(createInnerDivider())
-
-        navCard.addView(
-            createToggleRow(
-                "Versteckte Apps über Suche findbar",
-                "Ausgeblendete Apps bleiben unsichtbar, lassen sich aber per Namen in der Suche öffnen.",
-                prefs.searchHiddenApps
-            ) { prefs.searchHiddenApps = it }
-        )
-        navCard.addView(createInnerDivider())
-
-        navCard.addView(
+        handCard.addView(
             createToggleRow(
                 "Top 8 meistgenutzte Apps oben",
                 "Füllt die obersten 8 Zeilen automatisch mit deinen am häufigsten geöffneten Apps.",
                 prefs.useDynamicFavorites
             ) { prefs.useDynamicFavorites = it }
         )
-        navCard.addView(createInnerDivider())
+        container.addView(handCard)
+
+        container.addView(createSectionLabel("SUCHE & GESTEN"))
+        val gestCard = createCard()
+
+        gestCard.addView(
+            createToggleRow(
+                "Einzeltreffer sofort starten",
+                "Öffnet die App direkt, sobald in der Suche nur noch ein Treffer passt.",
+                prefs.autoLaunchSingleResult
+            ) { prefs.autoLaunchSingleResult = it }
+        )
+        gestCard.addView(createInnerDivider())
+
+        gestCard.addView(
+            createToggleRow(
+                "Versteckte Apps über Suche findbar",
+                "Ausgeblendete Apps bleiben unsichtbar, lassen sich aber per Namen in der Suche öffnen.",
+                prefs.searchHiddenApps
+            ) { prefs.searchHiddenApps = it }
+        )
+        gestCard.addView(createInnerDivider())
 
         val (leftRow, leftSub) = createActionRow("Wisch nach links", "") {
             showActionOrAppPickerSheet("Wisch nach links") { chosenKey ->
@@ -660,8 +685,8 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
         swipeLeftSubtitle = leftSub
-        navCard.addView(leftRow)
-        navCard.addView(createInnerDivider())
+        gestCard.addView(leftRow)
+        gestCard.addView(createInnerDivider())
 
         val (rightRow, rightSub) = createActionRow("Wisch nach rechts", "") {
             showActionOrAppPickerSheet("Wisch nach rechts") { chosenKey ->
@@ -670,8 +695,8 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
         swipeRightSubtitle = rightSub
-        navCard.addView(rightRow)
-        navCard.addView(createInnerDivider())
+        gestCard.addView(rightRow)
+        gestCard.addView(createInnerDivider())
 
         val (clockTapRow, clockTapSub) = createActionRow("Doppeltipp auf die Uhr", "") {
             showActionOrAppPickerSheet("Doppeltipp auf die Uhr") { chosenKey ->
@@ -680,24 +705,182 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
         clockDoubleTapSubtitle = clockTapSub
-        navCard.addView(clockTapRow)
-        rootContainer.addView(navCard)
+        gestCard.addView(clockTapRow)
+        container.addView(gestCard)
+    }
 
-        // Sektion 5: Achtsamkeit, Apps & Backup
-        rootContainer.addView(createSectionLabel("ACHTSAMKEIT, APPS & BACKUP"))
-        val sysCard = createCard()
+    private fun buildNotifPage(container: LinearLayout) {
+        container.addView(createSectionLabel("EINRICHTUNG & BERECHTIGUNG"))
+        val setupCard = createCard()
 
-        sysCard.addView(
+        val (statusRow, statusSub, statusTitle) = createActionRowWithTitle(
+            "Status",
+            ""
+        ) {
+            try {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            } catch (_: Exception) {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            }
+        }
+        notifStatusTitle = statusTitle
+        notifStatusSubtitle = statusSub
+        setupCard.addView(statusRow)
+        setupCard.addView(createInnerDivider())
+
+        val (appInfoRow, _) = createActionRow(
+            "Schritt 1: App-Info öffnen (Sideload freigeben)",
+            "Auf HyperOS/Android 13+ hier einmalig „Eingeschränkte Einstellungen zulassen“ aktivieren."
+        ) {
+            try {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            } catch (_: Exception) {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            }
+        }
+        setupCard.addView(appInfoRow)
+        setupCard.addView(createInnerDivider())
+
+        val (listenerRow, _) = createActionRow(
+            "Schritt 2: Benachrichtigungszugriff öffnen",
+            "Springt direkt in die Systemliste („Benachrichtigungen lesen…“) – dort OLED Launcher aktivieren."
+        ) {
+            try {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            } catch (_: Exception) {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            }
+        }
+        setupCard.addView(listenerRow)
+        container.addView(setupCard)
+
+        container.addView(createSectionLabel("DARSTELLUNG & FILTER"))
+        val filterCard = createCard()
+
+        filterCard.addView(
+            createToggleRow(
+                "Übersicht unter der Uhr anzeigen",
+                "Zeigt aktive Benachrichtigungen dezent unter Datum & Akku (Tippen öffnet Einzelansicht).",
+                prefs.notifEnabled
+            ) { prefs.notifEnabled = it }
+        )
+        filterCard.addView(createInnerDivider())
+
+        filterCard.addView(
+            createToggleRow(
+                "1-Zeilen-Textvorschau statt Chips",
+                "Aus = kompakte Chips (WhatsApp 2), An = kurze Nachrichtenvorschau direkt unter der Uhr.",
+                prefs.notifShowPreview
+            ) { prefs.notifShowPreview = it }
+        )
+        filterCard.addView(createInnerDivider())
+
+        filterCard.addView(
+            createToggleRow(
+                "Messenger & Anrufe",
+                "WhatsApp, Signal, Telegram, SMS, Discord und verpasste Anrufe.",
+                prefs.notifCatMessenger
+            ) { prefs.notifCatMessenger = it }
+        )
+        filterCard.addView(createInnerDivider())
+
+        filterCard.addView(
+            createToggleRow(
+                "Social Media",
+                "Instagram, TikTok, Reddit, Snapchat, Facebook, X und YouTube.",
+                prefs.notifCatSocial
+            ) { prefs.notifCatSocial = it }
+        )
+        filterCard.addView(createInnerDivider())
+
+        filterCard.addView(
+            createToggleRow(
+                "E-Mail & Termine",
+                "Gmail, Outlook, Mail-Apps und Kalender-Erinnerungen.",
+                prefs.notifCatMail
+            ) { prefs.notifCatMail = it }
+        )
+        filterCard.addView(createInnerDivider())
+
+        filterCard.addView(
+            createToggleRow(
+                "Sonstige Apps",
+                "Banking, Pakete, News und alle weiteren Apps.",
+                prefs.notifCatOther
+            ) { prefs.notifCatOther = it }
+        )
+        filterCard.addView(createInnerDivider())
+
+        filterCard.addView(
+            createToggleRow(
+                "Im Fokus-Modus nur Messenger & Termine",
+                "Blendet Social Media und sonstige Benachrichtigungen im Fokus-Modus aus.",
+                prefs.notifFocusFilter
+            ) { prefs.notifFocusFilter = it }
+        )
+        filterCard.addView(createInnerDivider())
+
+        val (appsRow, _) = createActionRow(
+            "Einzelne Apps erlauben / stummschalten",
+            "Setzt pro App gezielt AUTO, IMMER oder STUMM."
+        ) { showAppNotifRulesSheet() }
+        filterCard.addView(appsRow)
+        container.addView(filterCard)
+    }
+
+    private fun buildModesPage(container: LinearLayout) {
+        container.addView(createSectionLabel("NACHT, AKKU & ANKER"))
+        val modeCard = createCard()
+
+        modeCard.addView(
+            createToggleRow(
+                "Automatischer Nacht-Rotlicht-Zeitplan",
+                "Wechselt abends automatisch in blendfreies OLED-Tiefrot.",
+                prefs.autoNightEnabled
+            ) {
+                prefs.autoNightEnabled = it
+                refreshDynamicUi()
+            }
+        )
+        modeCard.addView(createInnerDivider())
+
+        val (nightHoursRow, nightHoursSub) = createActionRow("Nacht-Zeitfenster", "") {
+            showNightHoursSheet()
+        }
+        nightHoursSubtitle = nightHoursSub
+        modeCard.addView(nightHoursRow)
+        modeCard.addView(createInnerDivider())
+
+        modeCard.addView(
+            createToggleRow(
+                "Automatisches Akku-Notprogramm (≤ 15%)",
+                "Aktiviert bei niedrigem Akku automatisch Zen-Modus, extra Dimmung & schaltet Blur ab.",
+                prefs.autoBatteryEco
+            ) { prefs.autoBatteryEco = it }
+        )
+        modeCard.addView(createInnerDivider())
+
+        val (anchorRow, anchorSub) = createActionRow("Tages-Anker unter der Uhr", "") {
+            showAnchorSheet()
+        }
+        anchorSubtitle = anchorSub
+        modeCard.addView(anchorRow)
+        container.addView(modeCard)
+
+        container.addView(createSectionLabel("ACHTSAMKEITS-BREMSE & FOKUS"))
+        val mindCard = createCard()
+
+        mindCard.addView(
             createSliderRow(
                 title = "Dauer der Achtsamkeits-Bremse",
-                subtitle = "Atempause vor dem Öffnen markierter Apps (pro App per langem Druck aktivierbar).",
+                subtitle = "Atempause vor dem Öffnen markierter Apps (per langem Druck aktivierbar).",
                 min = 2,
                 max = 10,
                 initial = prefs.pauseSeconds,
                 unit = "s"
             ) { prefs.pauseSeconds = it }
         )
-        sysCard.addView(createInnerDivider())
+        mindCard.addView(createInnerDivider())
 
         val (pausedRow, _, pausedTitle) = createActionRowWithTitle(
             "Apps mit Achtsamkeits-Bremse",
@@ -710,8 +893,8 @@ class SettingsActivity : AppCompatActivity() {
             ) { key -> prefs.togglePausedApp(key) }
         }
         pausedAppsTitle = pausedTitle
-        sysCard.addView(pausedRow)
-        sysCard.addView(createInnerDivider())
+        mindCard.addView(pausedRow)
+        mindCard.addView(createInnerDivider())
 
         val (focusRow, _, focusTitle) = createActionRowWithTitle(
             "Im Fokus-Modus blockierte Apps",
@@ -724,8 +907,13 @@ class SettingsActivity : AppCompatActivity() {
             ) { key -> prefs.toggleFocusBlocked(key) }
         }
         focusBlockedTitle = focusTitle
-        sysCard.addView(focusRow)
-        sysCard.addView(createInnerDivider())
+        mindCard.addView(focusRow)
+        container.addView(mindCard)
+    }
+
+    private fun buildSystemPage(container: LinearLayout) {
+        container.addView(createSectionLabel("APPS, BACKUP & STANDARD"))
+        val sysCard = createCard()
 
         val (hiddenRow, _, hiddenTitle) = createActionRowWithTitle(
             "Dauerhaft ausgeblendete Apps",
@@ -760,19 +948,65 @@ class SettingsActivity : AppCompatActivity() {
             "Aktiviert diesen Launcher dauerhaft für die Home-Taste."
         ) { requestDefaultLauncher() }
         sysCard.addView(homeActionRow)
-        rootContainer.addView(sysCard)
+        container.addView(sysCard)
+    }
 
-        scrollView.addView(rootContainer)
-
-        ViewCompat.setOnApplyWindowInsetsListener(scrollView) { _, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
-            val topSafe = maxOf(bars.top, cutout.top)
-            rootContainer.setPadding(dp(18), topSafe + dp(14), dp(18), bars.bottom + dp(36))
-            insets
+    private fun buildPreviewCard(): View {
+        val previewCard = createCard().apply {
+            setPadding(dp(18), dp(14), dp(18), dp(12))
         }
+        val title = TextView(this).apply {
+            text = "LIVE-VORSCHAU · UHR IMMER AM HELLSTEN"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            typeface = UiKit.monoTypeface(this@SettingsActivity, bold = true)
+            letterSpacing = 0.14f
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, 0, 0, dp(10))
+        }
+        val dotClock = DotClockView(this).apply {
+            setCompactScale(0.56f)
+            setTime("22:50")
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(8)
+            }
+        }
+        val stackedClock = StackedClockView(this).apply {
+            setCompactScale(0.50f)
+            setTime("22:50")
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(8)
+            }
+        }
+        val textClock = TextView(this).apply {
+            text = "22:50"
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, 0, 0, dp(6))
+        }
+        val app1 = TextView(this).apply { text = "Kamera" }
+        val app2 = TextView(this).apply { text = "Nachrichten" }
 
-        return scrollView
+        previewTitle = title
+        previewDotClock = dotClock
+        previewStackedClock = stackedClock
+        previewTextClock = textClock
+        previewApp1 = app1
+        previewApp2 = app2
+
+        previewCard.addView(title)
+        previewCard.addView(dotClock)
+        previewCard.addView(stackedClock)
+        previewCard.addView(textClock)
+        previewCard.addView(app1)
+        previewCard.addView(app2)
+        return previewCard
     }
 
     private fun refreshDynamicUi() {
@@ -780,47 +1014,52 @@ class SettingsActivity : AppCompatActivity() {
         val pal = UiKit.resolvePalette(prefs, isNight, isEco = false)
         val accent = pal.accent
 
-        previewTitle.setTextColor(accent)
-        previewDotClock.setColors(pal.clockPrimary, accent)
-        previewStackedClock.setColors(pal.clockPrimary, pal.clockSecondary, accent)
-        previewTextClock.setTextColor(pal.clockPrimary)
+        previewTitle?.setTextColor(accent)
+        previewDotClock?.setColors(pal.clockPrimary, accent)
+        previewStackedClock?.setColors(pal.clockPrimary, pal.clockSecondary, accent)
+        previewTextClock?.setTextColor(pal.clockPrimary)
 
         when (prefs.clockStyle) {
             3 -> {
-                previewStackedClock.visibility = if (prefs.showClock) View.VISIBLE else View.GONE
-                previewDotClock.visibility = View.GONE
-                previewTextClock.visibility = View.GONE
+                previewStackedClock?.visibility = if (prefs.showClock) View.VISIBLE else View.GONE
+                previewDotClock?.visibility = View.GONE
+                previewTextClock?.visibility = View.GONE
             }
             1 -> {
-                previewStackedClock.visibility = View.GONE
-                previewDotClock.visibility = if (prefs.showClock) View.VISIBLE else View.GONE
-                previewTextClock.visibility = View.GONE
+                previewStackedClock?.visibility = View.GONE
+                previewDotClock?.visibility = if (prefs.showClock) View.VISIBLE else View.GONE
+                previewTextClock?.visibility = View.GONE
             }
             2 -> {
-                previewStackedClock.visibility = View.GONE
-                previewDotClock.visibility = View.GONE
-                previewTextClock.visibility = if (prefs.showClock) View.VISIBLE else View.GONE
-                previewTextClock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
-                previewTextClock.typeface = UiKit.monoTypeface(this, bold = true)
+                previewStackedClock?.visibility = View.GONE
+                previewDotClock?.visibility = View.GONE
+                previewTextClock?.visibility = if (prefs.showClock) View.VISIBLE else View.GONE
+                previewTextClock?.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+                previewTextClock?.typeface = UiKit.monoTypeface(this, bold = true)
             }
             else -> {
-                previewStackedClock.visibility = View.GONE
-                previewDotClock.visibility = View.GONE
-                previewTextClock.visibility = if (prefs.showClock) View.VISIBLE else View.GONE
-                previewTextClock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 36f)
-                previewTextClock.typeface = UiKit.typefaceFor(this, 0, bold = false)
+                previewStackedClock?.visibility = View.GONE
+                previewDotClock?.visibility = View.GONE
+                previewTextClock?.visibility = if (prefs.showClock) View.VISIBLE else View.GONE
+                previewTextClock?.setTextSize(TypedValue.COMPLEX_UNIT_SP, 34f)
+                previewTextClock?.typeface = UiKit.typefaceFor(this, 0, bold = false)
             }
         }
 
         val padV = dp(prefs.rowPaddingDp)
-        previewApp1.setTextColor(pal.favText)
-        previewApp2.setTextColor(pal.appText)
-        for (tv in listOf(previewApp1, previewApp2)) {
+        val appGrav = when {
+            prefs.centerAlign -> Gravity.CENTER_HORIZONTAL
+            prefs.leftHandedMode -> Gravity.END
+            else -> Gravity.START
+        }
+        previewApp1?.setTextColor(pal.favText)
+        previewApp2?.setTextColor(pal.appText)
+        for (tv in listOfNotNull(previewApp1, previewApp2)) {
             tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.textSizeSp)
             tv.typeface = UiKit.typefaceFor(this, prefs.fontStyle, bold = (tv == previewApp1))
             tv.paint.isFakeBoldText = (tv == previewApp1)
             tv.setPadding(0, padV / 2, 0, padV / 2)
-            tv.gravity = if (prefs.centerAlign) Gravity.CENTER_HORIZONTAL else Gravity.START
+            tv.gravity = appGrav
         }
 
         for (sw in accentSwitches) sw.accentColor = accent
@@ -839,32 +1078,48 @@ class SettingsActivity : AppCompatActivity() {
         updateChips(clockChipViews, prefs.clockStyle, accent)
         updateChips(modeChipViews, prefs.activeMode, accent)
 
-        val startStr = String.format("%02d:00", prefs.nightStartHour)
-        val endStr = String.format("%02d:00", prefs.nightEndHour)
-        nightHoursSubtitle.text = "Aktiv zwischen $startStr und $endStr Uhr."
-
-        anchorSubtitle.text = prefs.dailyAnchor.ifEmpty { "Leer – antippen für einen kurzen Tages-Hinweis." }
-
-        val allApps = repository.loadAllApps(includeHidden = true).associateBy { it.componentKey }
-        fun resolveActionName(key: String?): String {
-            if (key.isNullOrBlank()) return "Nicht belegt – antippen zum Auswählen."
-            LauncherPrefs.actionLabel(key)?.let { return it }
-            return allApps[key]?.label?.let { "App: $it" } ?: "Nicht belegt – antippen zum Auswählen."
-        }
-        swipeLeftSubtitle.text = resolveActionName(prefs.swipeLeftAction)
-        swipeRightSubtitle.text = resolveActionName(prefs.swipeRightAction)
-        clockDoubleTapSubtitle.text = resolveActionName(prefs.clockDoubleTapAction)
-
-        val notifOn = OledNotificationService.isAccessEnabled(this)
-        notifAccessSubtitle.text = if (notifOn) {
-            "Aktiv – Benachrichtigungen werden lokal gelesen."
-        } else {
-            "Nicht aktiviert – antippen zum Freigeben (bei Sideload erst in App-Info zulassen)."
+        nightHoursSubtitle?.let {
+            val startStr = String.format("%02d:00", prefs.nightStartHour)
+            val endStr = String.format("%02d:00", prefs.nightEndHour)
+            it.text = "Aktiv zwischen $startStr und $endStr Uhr."
         }
 
-        hiddenAppsTitle.text = "Dauerhaft ausgeblendete Apps (${prefs.getHiddenApps().size})"
-        pausedAppsTitle.text = "Apps mit Achtsamkeits-Bremse (${prefs.getPausedApps().size})"
-        focusBlockedTitle.text = "Im Fokus-Modus blockierte Apps (${prefs.getFocusBlockedApps().size})"
+        anchorSubtitle?.text = prefs.dailyAnchor.ifEmpty { "Leer – antippen für einen kurzen Tages-Hinweis." }
+
+        if (swipeLeftSubtitle != null || swipeRightSubtitle != null || clockDoubleTapSubtitle != null) {
+            val allApps = repository.loadAllApps(includeHidden = true).associateBy { it.componentKey }
+            fun resolveActionName(key: String?): String {
+                if (key.isNullOrBlank()) return "Nicht belegt – antippen zum Auswählen."
+                LauncherPrefs.actionLabel(key)?.let { return it }
+                return allApps[key]?.label?.let { "App: $it" } ?: "Nicht belegt – antippen zum Auswählen."
+            }
+            swipeLeftSubtitle?.text = resolveActionName(prefs.swipeLeftAction)
+            swipeRightSubtitle?.text = resolveActionName(prefs.swipeRightAction)
+            clockDoubleTapSubtitle?.text = resolveActionName(prefs.clockDoubleTapAction)
+        }
+
+        if (notifStatusTitle != null && notifStatusSubtitle != null) {
+            val declared = OledNotificationService.isServiceDeclared(this)
+            val enabled = OledNotificationService.isAccessEnabled(this)
+            when {
+                !declared -> {
+                    notifStatusTitle?.text = "Dienst fehlt im Manifest"
+                    notifStatusSubtitle?.text = "AndroidManifest.xml wurde noch nicht in app/src/main/ aktualisiert – bitte ersetzen und APK neu bauen."
+                }
+                enabled -> {
+                    notifStatusTitle?.text = "Benachrichtigungszugriff aktiv"
+                    notifStatusSubtitle?.text = "Benachrichtigungen werden lokal in Echtzeit unter der Uhr angezeigt."
+                }
+                else -> {
+                    notifStatusTitle?.text = "Bereit – Zugriff noch deaktiviert"
+                    notifStatusSubtitle?.text = "Dienst erkannt! Erst Schritt 1 (App-Info → Eingeschränkte Einstellungen zulassen), dann Schritt 2 antippen."
+                }
+            }
+        }
+
+        hiddenAppsTitle?.text = "Dauerhaft ausgeblendete Apps (${prefs.getHiddenApps().size})"
+        pausedAppsTitle?.text = "Apps mit Achtsamkeits-Bremse (${prefs.getPausedApps().size})"
+        focusBlockedTitle?.text = "Im Fokus-Modus blockierte Apps (${prefs.getFocusBlockedApps().size})"
     }
 
     private fun updateChips(chips: List<Pair<Int, TextView>>, selectedId: Int, accent: Int) {
@@ -879,13 +1134,48 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    private fun createCategoryRow(icon: IconType, title: String, subtitle: String, onClick: () -> Unit): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = UiKit.rippleSelectable(this@SettingsActivity, 14f)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            setOnClickListener { onClick() }
+        }
+        val iconBadge = FrameLayout(this).apply {
+            background = UiKit.circleDrawable(this@SettingsActivity, UiKit.SURFACE_ELEVATED, UiKit.BORDER_SUBTLE, 1f)
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(14) }
+            addView(
+                LineIconView(this@SettingsActivity, icon, UiKit.TEXT_PRIMARY, 18),
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER
+                )
+            )
+        }
+        val textCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8)
+            }
+        }
+        textCol.addView(createRowTitle(title))
+        textCol.addView(createRowSubtitle(subtitle))
+
+        row.addView(iconBadge)
+        row.addView(textCol)
+        row.addView(LineIconView(this, IconType.CHEVRON, UiKit.TEXT_MUTED, 16))
+        return row
+    }
+
     private fun createSectionLabel(text: String): TextView = TextView(this).apply {
         this.text = text
         setTextColor(UiKit.TEXT_MUTED)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
         typeface = UiKit.monoTypeface(this@SettingsActivity, bold = true)
         letterSpacing = 0.14f
-        setPadding(dp(6), dp(22), dp(6), dp(8))
+        setPadding(dp(6), dp(20), dp(6), dp(8))
     }
 
     private fun createCard(): LinearLayout = LinearLayout(this).apply {
@@ -1229,7 +1519,7 @@ class SettingsActivity : AppCompatActivity() {
             setPadding(0, 0, 0, dp(4))
         })
         content.addView(TextView(this).apply {
-            text = "Antippen wechselt: Standard → Immer zeigen → Stumm"
+            text = "Antippen wechselt: AUTO → IMMER → STUMM"
             setTextColor(UiKit.TEXT_SECONDARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             setPadding(0, 0, 0, dp(12))

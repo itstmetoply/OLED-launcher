@@ -435,7 +435,8 @@ object UiKit {
 }
 
 enum class IconType {
-    SEARCH, SETTINGS, BACK, CLOSE, STAR, STAR_FILLED, EDIT, HIDE, INFO, TRASH, CHEVRON, HOME, PAUSE, FOCUS
+    SEARCH, SETTINGS, BACK, CLOSE, STAR, STAR_FILLED, EDIT, HIDE, INFO, TRASH, CHEVRON, HOME, PAUSE, FOCUS,
+    CLOCK, PALETTE, HAND, BELL, MOON, APPS
 }
 
 class LineIconView(
@@ -579,6 +580,56 @@ class LineIconView(
             IconType.FOCUS -> {
                 canvas.drawCircle(w * 0.50f, h * 0.50f, w * 0.34f, strokePaint)
                 canvas.drawCircle(w * 0.50f, h * 0.50f, w * 0.10f, fillPaint)
+            }
+            IconType.CLOCK -> {
+                canvas.drawCircle(w * 0.50f, h * 0.50f, w * 0.36f, strokePaint)
+                canvas.drawLine(w * 0.50f, h * 0.50f, w * 0.50f, h * 0.27f, strokePaint)
+                canvas.drawLine(w * 0.50f, h * 0.50f, w * 0.67f, h * 0.50f, strokePaint)
+            }
+            IconType.PALETTE -> {
+                canvas.drawCircle(w * 0.50f, h * 0.50f, w * 0.36f, strokePaint)
+                canvas.drawCircle(w * 0.38f, h * 0.42f, w * 0.055f, fillPaint)
+                canvas.drawCircle(w * 0.55f, h * 0.35f, w * 0.055f, fillPaint)
+                canvas.drawCircle(w * 0.64f, h * 0.52f, w * 0.055f, fillPaint)
+            }
+            IconType.HAND -> {
+                canvas.drawLine(w * 0.22f, h * 0.50f, w * 0.78f, h * 0.50f, strokePaint)
+                path.reset()
+                path.moveTo(w * 0.38f, h * 0.32f)
+                path.lineTo(w * 0.20f, h * 0.50f)
+                path.lineTo(w * 0.38f, h * 0.68f)
+                canvas.drawPath(path, strokePaint)
+                path.reset()
+                path.moveTo(w * 0.62f, h * 0.32f)
+                path.lineTo(w * 0.80f, h * 0.50f)
+                path.lineTo(w * 0.62f, h * 0.68f)
+                canvas.drawPath(path, strokePaint)
+            }
+            IconType.BELL -> {
+                path.reset()
+                path.moveTo(w * 0.24f, h * 0.68f)
+                path.lineTo(w * 0.76f, h * 0.68f)
+                path.moveTo(w * 0.30f, h * 0.68f)
+                path.lineTo(w * 0.30f, h * 0.46f)
+                rect.set(w * 0.30f, h * 0.24f, w * 0.70f, h * 0.64f)
+                path.arcTo(rect, 180f, 180f, false)
+                path.lineTo(w * 0.70f, h * 0.68f)
+                canvas.drawPath(path, strokePaint)
+                canvas.drawCircle(w * 0.50f, h * 0.78f, w * 0.05f, fillPaint)
+            }
+            IconType.MOON -> {
+                path.reset()
+                rect.set(w * 0.20f, h * 0.20f, w * 0.80f, h * 0.80f)
+                path.arcTo(rect, 55f, 235f, false)
+                canvas.drawPath(path, strokePaint)
+                canvas.drawCircle(w * 0.64f, h * 0.34f, w * 0.045f, fillPaint)
+            }
+            IconType.APPS -> {
+                val r = w * 0.07f
+                canvas.drawCircle(w * 0.30f, h * 0.32f, r, fillPaint)
+                canvas.drawCircle(w * 0.70f, h * 0.32f, r, fillPaint)
+                canvas.drawCircle(w * 0.30f, h * 0.68f, r, fillPaint)
+                canvas.drawCircle(w * 0.70f, h * 0.68f, r, fillPaint)
             }
         }
     }
