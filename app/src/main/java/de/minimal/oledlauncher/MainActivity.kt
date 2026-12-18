@@ -34,6 +34,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -69,6 +70,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var mainColumn: LinearLayout
     private lateinit var topFrame: FrameLayout
     private lateinit var clockContainer: LinearLayout
+    private lateinit var contentArea: FrameLayout
+    private lateinit var keepAwakeButton: View
+    private lateinit var keepAwakeIconView: LineIconView
+    private lateinit var pureAodHintView: TextView
     private lateinit var timeTextView: TextView
     private lateinit var dotClockView: DotClockView
     private lateinit var stackedClockView: StackedClockView
@@ -112,6 +117,13 @@ class MainActivity : AppCompatActivity() {
     private var currentBatteryPct: Int = 100
     private var currentBatteryCharging: Boolean = false
     private var pixelShiftStep: Int = 0
+    private var pixelShiftX: Float = 0f
+    private var pixelShiftY: Float = 0f
+    private var isPureAodActive: Boolean = false
+    private var keepScreenOnActive: Boolean = false
+    private val pureAodSpring = SpringValue(0f, stiffness = 190f, dampingRatio = 0.85f)
+    private var pureAodLoopRunning: Boolean = false
+    private var lastPureAodNanos: Long = 0L
     private var palette: LauncherPalette = LauncherPalette(
         Color.WHITE, Color.LTGRAY, Color.WHITE, Color.GRAY, Color.GRAY,
         Color.WHITE, Color.DKGRAY, Color.GRAY, Color.GRAY, Color.DKGRAY,
@@ -164,6 +176,22 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val pureAodFrameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            val dt = if (lastPureAodNanos == 0L) 0.008f else (frameTimeNanos - lastPureAodNanos) / 1_000_000_000f
+            lastPureAodNanos = frameTimeNanos
+            val active = pureAodSpring.step(dt)
+            applyPureAodTransform()
+            if (active) {
+                Choreographer.getInstance().postFrameCallback(this)
+            } else {
+                pureAodLoopRunning = false
+                lastPureAodNanos = 0L
+                applyPureAodTransform()
+            }
+        }
+    }
+
     private val roleLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
 
@@ -195,6 +223,7 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
+                    isPureAodActive -> setPureAodMode(false, animate = true)
                     searchContainer.visibility == View.VISIBLE -> closeSearch()
                     isEffectiveZen() && zenDrawerOpen -> closeZenDrawer()
                 }
@@ -206,6 +235,9 @@ class MainActivity : AppCompatActivity() {
         updateClockAndPalette(shiftPixels = false)
         updateNotificationSummary()
         reloadApps()
+        applyKeepScreenOnState()
+        applyPureAodWindowSettings(dimAndThrottle = isPureAodActive)
+        applyPureAodTransform()
         maybeAskDefaultLauncherOnce()
     }
 
@@ -253,9 +285,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (isPureAodActive) {
+            setPureAodMode(false, animate = true)
+        }
+    }
+
     override fun onPause() {
         super.onPause()
         OledNotificationService.removeListener(notifListener)
+        applyPureAodWindowSettings(dimAndThrottle = false)
         if (::scrubberView.isInitialized) scrubberView.resetGesture()
         if (::letterLoupeView.isInitialized) {
             letterLoupeView.alpha = 0f
@@ -275,7 +315,9 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         swayLoopRunning = false
+        pureAodLoopRunning = false
         Choreographer.getInstance().removeFrameCallback(swayFrameCallback)
+        Choreographer.getInstance().removeFrameCallback(pureAodFrameCallback)
         try { unregisterReceiver(timeReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(packageReceiver) } catch (_: Exception) {}
         executor.shutdownNow()
@@ -347,12 +389,20 @@ class MainActivity : AppCompatActivity() {
         if (shiftPixels && prefs.pixelShiftEnabled) {
             pixelShiftStep = (pixelShiftStep + 1) % 8
             val angle = pixelShiftStep * (PI / 4.0)
-            val radius = UiKit.dpF(this, 2.2f)
-            clockContainer.translationX = (cos(angle) * radius).toFloat()
-            clockContainer.translationY = (sin(angle) * radius).toFloat()
+            val radius = UiKit.dpF(this, if (isPureAodActive) 3.0f else 2.2f)
+            pixelShiftX = (cos(angle) * radius).toFloat()
+            pixelShiftY = (sin(angle) * radius).toFloat()
         } else if (!prefs.pixelShiftEnabled) {
-            clockContainer.translationX = 0f
-            clockContainer.translationY = 0f
+            pixelShiftX = 0f
+            pixelShiftY = 0f
+        }
+        applyPureAodTransform()
+
+        // Akku-Schutz: Unter 15 % (ohne Ladekabel) automatisches Wachhalten sicherheitshalber beenden
+        if (keepScreenOnActive && currentBatteryPct in 1..15 && !currentBatteryCharging) {
+            keepScreenOnActive = false
+            applyKeepScreenOnState()
+            Toast.makeText(this, "Akku ≤ 15 % · Wachhalten deaktiviert", Toast.LENGTH_SHORT).show()
         }
         updateNotificationSummary()
     }
@@ -376,6 +426,17 @@ class MainActivity : AppCompatActivity() {
         if (iconsLp.gravity != targetIconGrav) {
             iconsLp.gravity = targetIconGrav
             iconsCol.layoutParams = iconsLp
+        }
+
+        if (::keepAwakeButton.isInitialized) {
+            val awakeLp = keepAwakeButton.layoutParams as FrameLayout.LayoutParams
+            val targetAwakeGrav = Gravity.TOP or (if (leftHanded) Gravity.END else Gravity.START)
+            if (awakeLp.gravity != targetAwakeGrav) {
+                awakeLp.gravity = targetAwakeGrav
+                keepAwakeButton.layoutParams = awakeLp
+            }
+            keepAwakeButton.visibility = if (prefs.showKeepAwakeButton) View.VISIBLE else View.GONE
+            updateKeepAwakeIconVisual()
         }
 
         letterLoupeView.setAccentColor(palette.accent)
@@ -452,8 +513,25 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupGestureDetectors() {
-        val swipeThreshold = UiKit.dpF(this, 60f)
+        val swipeThreshold = UiKit.dpF(this, 56f)
         gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = isPureAodActive
+
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (isPureAodActive && ::notifContainer.isInitialized && notifContainer.visibility == View.VISIBLE) {
+                    val rect = android.graphics.Rect()
+                    if (notifContainer.getGlobalVisibleRect(rect)) {
+                        val pad = dp(18)
+                        rect.inset(-pad, -pad)
+                        if (rect.contains(e.rawX.toInt(), e.rawY.toInt())) {
+                            showNotificationDetailSheet(null)
+                            return true
+                        }
+                    }
+                }
+                return false
+            }
+
             override fun onFling(
                 e1: MotionEvent?,
                 e2: MotionEvent,
@@ -463,6 +541,19 @@ class MainActivity : AppCompatActivity() {
                 val start = e1 ?: return false
                 val diffX = e2.x - start.x
                 val diffY = e2.y - start.y
+
+                // Im Pure-Always-On Modus: Wisch nach links oder nach oben holt den Launcher sanft zurück
+                if (isPureAodActive) {
+                    if (abs(diffX) > abs(diffY) && diffX < -swipeThreshold) {
+                        setPureAodMode(false, animate = true)
+                        return true
+                    }
+                    if (abs(diffY) > abs(diffX) && diffY < -swipeThreshold) {
+                        setPureAodMode(false, animate = true)
+                        return true
+                    }
+                    return false
+                }
 
                 if (abs(diffX) > abs(diffY) && abs(diffX) > swipeThreshold) {
                     val actionKey = if (diffX < 0) prefs.swipeLeftAction else prefs.swipeRightAction
@@ -488,7 +579,41 @@ class MainActivity : AppCompatActivity() {
         clockGestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
 
+            override fun onFling(
+                e1: MotionEvent?,
+                e2: MotionEvent,
+                velocityX: Float,
+                velocityY: Float
+            ): Boolean {
+                val start = e1 ?: return false
+                val diffX = e2.x - start.x
+                val diffY = e2.y - start.y
+                if (abs(diffX) > abs(diffY) && abs(diffX) > swipeThreshold) {
+                    if (isPureAodActive && diffX < -swipeThreshold) {
+                        setPureAodMode(false, animate = true)
+                        return true
+                    } else if (!isPureAodActive && diffX > swipeThreshold) {
+                        val actionKey = prefs.swipeRightAction
+                        if (!actionKey.isNullOrBlank()) {
+                            executeConfiguredAction(actionKey)
+                            return true
+                        }
+                    } else if (!isPureAodActive && diffX < -swipeThreshold) {
+                        val actionKey = prefs.swipeLeftAction
+                        if (!actionKey.isNullOrBlank()) {
+                            executeConfiguredAction(actionKey)
+                            return true
+                        }
+                    }
+                } else if (isPureAodActive && abs(diffY) > abs(diffX) && diffY < -swipeThreshold) {
+                    setPureAodMode(false, animate = true)
+                    return true
+                }
+                return false
+            }
+
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (isPureAodActive) return false
                 if (isEffectiveZen() && zenDrawerOpen) {
                     closeZenDrawer()
                 } else {
@@ -537,6 +662,9 @@ class MainActivity : AppCompatActivity() {
                 rebuildRows(allowAutoLaunch = false)
                 Toast.makeText(this, "Modus: ${prefs.modeDisplayName(nextMode)}", Toast.LENGTH_SHORT).show()
             }
+            LauncherPrefs.ACTION_PURE_AOD -> {
+                setPureAodMode(!isPureAodActive, animate = true)
+            }
             LauncherPrefs.ACTION_SEARCH -> {
                 if (searchContainer.visibility == View.VISIBLE) closeSearch() else openSearch()
             }
@@ -552,19 +680,34 @@ class MainActivity : AppCompatActivity() {
     private fun buildUi(): View {
         val root = FrameLayout(this).apply {
             setBackgroundColor(UiKit.BG_OLED)
+            clipChildren = false
+            clipToPadding = false
         }
 
         mainColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(UiKit.BG_OLED)
+            clipChildren = false
+            clipToPadding = false
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
+            setOnTouchListener { _, ev ->
+                if (isPureAodActive) {
+                    gestureDetector.onTouchEvent(ev)
+                    true
+                } else {
+                    false
+                }
+            }
         }
 
-        // Großer, zentrierter Always-On Header
+        // Großer, zentrierter Always-On Header (clipChildren=false für flüssigen Zoom in die Mitte)
         topFrame = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+            translationZ = dp(4).toFloat()
             setPadding(dp(16), dp(14), dp(14), dp(8))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -700,7 +843,19 @@ class MainActivity : AppCompatActivity() {
         })
         iconsCol.addView(createFramelessIconButton(settingsIconView) { openSettings() })
 
+        keepAwakeIconView = LineIconView(this, IconType.EYE_OFF, Color.parseColor("#353535"), 17)
+        keepAwakeButton = createFramelessIconButton(keepAwakeIconView) {
+            toggleKeepScreenOn()
+        }.apply {
+            layoutParams = FrameLayout.LayoutParams(
+                dp(38),
+                dp(38),
+                Gravity.TOP or Gravity.START
+            )
+        }
+
         topFrame.addView(clockContainer)
+        topFrame.addView(keepAwakeButton)
         topFrame.addView(iconsCol)
 
         // Such-Pille
@@ -770,7 +925,7 @@ class MainActivity : AppCompatActivity() {
         searchContainer.addView(clearButton)
 
         // Hauptbereich: 3D-gekrümmte App-Trommel + gekrümmtes Magnet-Buchstabenrad
-        val contentArea = FrameLayout(this).apply {
+        contentArea = FrameLayout(this).apply {
             clipChildren = false
             clipToPadding = false
             layoutParams = LinearLayout.LayoutParams(
@@ -1024,7 +1179,26 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
+        pureAodHintView = TextView(this).apply {
+            text = "←  ZURÜCK ZU DEN APPS"
+            setTextColor(Color.parseColor("#2B2B2B"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
+            letterSpacing = 0.14f
+            gravity = Gravity.CENTER_HORIZONTAL
+            visibility = View.GONE
+            alpha = 0f
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                bottomMargin = dp(44)
+            }
+        }
+
         root.addView(mainColumn)
+        root.addView(pureAodHintView)
         root.addView(touchGlowView)
         root.addView(topStatusScrim)
         root.addView(bottomNavScrim)
@@ -1069,7 +1243,12 @@ class MainActivity : AppCompatActivity() {
                 UiKit.applyOledSystemBars(this, prefs.hideStatusBar, prefs.hideNavBar, adjustNothing = true)
             }
 
-            listView.post { applyListTransforms() }
+            (pureAodHintView.layoutParams as FrameLayout.LayoutParams).bottomMargin = effectiveNavBottom + dp(28)
+            pureAodHintView.requestLayout()
+            listView.post {
+                applyListTransforms()
+                applyPureAodTransform()
+            }
             insets
         }
 
@@ -1545,6 +1724,138 @@ class MainActivity : AppCompatActivity() {
         val tv = view as? TextView ?: return
         val baseColor = tv.tag as? Int ?: return
         tv.setTextColor(MotionKit.lerpColor(baseColor, targetColor, fraction))
+    }
+
+    private fun setPureAodMode(active: Boolean, animate: Boolean) {
+        if (isPureAodActive == active && animate) return
+        isPureAodActive = active
+
+        if (active) {
+            if (searchContainer.visibility == View.VISIBLE) closeSearch()
+            scrubberView.resetGesture()
+            hideMagnetLockBar()
+            letterLoupeView.alpha = 0f
+            letterLoupeView.visibility = View.GONE
+        }
+
+        if (prefs.hapticFeedback && animate) {
+            mainColumn.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+
+        applyPureAodWindowSettings(dimAndThrottle = active)
+
+        if (animate) {
+            pureAodSpring.target = if (active) 1f else 0f
+            if (!pureAodLoopRunning) {
+                pureAodLoopRunning = true
+                lastPureAodNanos = 0L
+                Choreographer.getInstance().postFrameCallback(pureAodFrameCallback)
+            }
+        } else {
+            pureAodSpring.snapTo(if (active) 1f else 0f)
+            applyPureAodTransform()
+        }
+    }
+
+    private fun applyPureAodTransform() {
+        if (!::clockContainer.isInitialized || !::contentArea.isInitialized || !::mainColumn.isInitialized) return
+        val t = pureAodSpring.value.coerceIn(0f, 1f)
+
+        val screenH = mainColumn.height.toFloat()
+        val clockH = clockContainer.height.toFloat()
+        val targetDropY = if (screenH > 0f && clockH > 0f) {
+            (screenH * 0.42f - topFrame.paddingTop - clockH * 0.5f).coerceAtLeast(dp(36).toFloat())
+        } else {
+            dp(140).toFloat()
+        }
+
+        val clockScale = 1f + 0.34f * t
+        clockContainer.pivotX = clockContainer.width * 0.5f
+        clockContainer.pivotY = clockContainer.height * 0.5f
+        clockContainer.scaleX = clockScale
+        clockContainer.scaleY = clockScale
+        clockContainer.translationX = pixelShiftX
+        clockContainer.translationY = pixelShiftY + targetDropY * t
+
+        val contentAlpha = (1f - t * 1.45f).coerceIn(0f, 1f)
+        contentArea.alpha = contentAlpha
+        contentArea.translationX = dp(52).toFloat() * t
+        val contentScale = 1f - 0.045f * t
+        contentArea.scaleX = contentScale
+        contentArea.scaleY = contentScale
+        contentArea.visibility = if (t >= 0.96f) View.INVISIBLE else View.VISIBLE
+
+        val iconsAlpha = (1f - t * 1.65f).coerceIn(0f, 1f)
+        iconsCol.alpha = iconsAlpha
+        iconsCol.visibility = if (t >= 0.90f) View.INVISIBLE else View.VISIBLE
+
+        if (::pureAodHintView.isInitialized) {
+            val hintAlpha = ((t - 0.55f) / 0.45f).coerceIn(0f, 0.85f)
+            pureAodHintView.alpha = hintAlpha
+            pureAodHintView.visibility = if (hintAlpha > 0.02f) View.VISIBLE else View.GONE
+            pureAodHintView.setTextColor(palette.scrubberRest)
+        }
+    }
+
+    private fun toggleKeepScreenOn() {
+        if (!keepScreenOnActive && currentBatteryPct in 1..15 && !currentBatteryCharging) {
+            Toast.makeText(this, "Akku zu niedrig (≤ 15 %)", Toast.LENGTH_SHORT).show()
+            return
+        }
+        keepScreenOnActive = !keepScreenOnActive
+        if (prefs.hapticFeedback) {
+            keepAwakeButton.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+        applyKeepScreenOnState()
+        Toast.makeText(
+            this,
+            if (keepScreenOnActive) "Bildschirm bleibt an" else "Automatische Abschaltung an",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun applyKeepScreenOnState() {
+        if (keepScreenOnActive) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        updateKeepAwakeIconVisual()
+    }
+
+    private fun updateKeepAwakeIconVisual() {
+        if (!::keepAwakeIconView.isInitialized) return
+        if (keepScreenOnActive) {
+            keepAwakeIconView.setIcon(IconType.EYE_OPEN)
+            keepAwakeIconView.setTint(palette.accent)
+        } else {
+            keepAwakeIconView.setIcon(IconType.EYE_OFF)
+            keepAwakeIconView.setTint(palette.iconTint)
+        }
+    }
+
+    private fun applyPureAodWindowSettings(dimAndThrottle: Boolean) {
+        val lp = window.attributes
+        val targetBrightness = if (dimAndThrottle && prefs.pureAodAutoDim) {
+            if (prefs.isNightEffective()) 0.04f else 0.11f
+        } else {
+            WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }
+        var changed = false
+        if (lp.screenBrightness != targetBrightness) {
+            lp.screenBrightness = targetBrightness
+            changed = true
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val targetHz = if (dimAndThrottle) 60f else 0f
+            if (lp.preferredRefreshRate != targetHz) {
+                lp.preferredRefreshRate = targetHz
+                changed = true
+            }
+        }
+        if (changed) {
+            window.attributes = lp
+        }
     }
 
     private fun openZenDrawer() {

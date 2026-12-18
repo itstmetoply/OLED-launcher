@@ -30,7 +30,7 @@ import androidx.core.view.WindowInsetsCompat
 class SettingsActivity : AppCompatActivity() {
 
     private enum class Page(val title: String, val subtitle: String) {
-        HUB("Einstellungen", "OLED LAUNCHER · V5.9"),
+        HUB("Einstellungen", "OLED LAUNCHER · V6.0"),
         AOD("Always-On & Uhr", "UHR · LICHTSTÄRKE · 3D-TROMMEL"),
         DESIGN("Design & Typografie", "FARBEN · SCHRIFT · EFFEKTE"),
         CONTROL("Bedienung & Linkshänder", "EINHAND · MAGNET · GESTEN"),
@@ -496,8 +496,39 @@ class SettingsActivity : AppCompatActivity() {
 
         card.addView(
             createToggleRow(
-                "Pure-AOD / Zen-Modus",
-                "Zeigt im Ruhezustand nur Uhr und Favoriten. Die volle Liste erscheint per A–Z-Rad.",
+                "Pure-AOD automatisch dimmen",
+                "Regelt beim Wisch nach rechts in die große Uhr-Ansicht die Display-Helligkeit stromsparend herunter.",
+                prefs.pureAodAutoDim
+            ) { prefs.pureAodAutoDim = it }
+        )
+        card.addView(createInnerDivider())
+
+        card.addView(
+            createToggleRow(
+                "Wachhalte-Knopf oben links anzeigen",
+                "Kleines Augen-Icon zum Ausschalten der automatischen Bildschirm-Abschaltung (mit 15-%-Akku-Schutz).",
+                prefs.showKeepAwakeButton
+            ) { prefs.showKeepAwakeButton = it }
+        )
+        card.addView(createInnerDivider())
+
+        val (dreamRow, _) = createActionRow(
+            "Bildschirmschoner einrichten (Laden / Sperrbildschirm)",
+            "Öffnet die Android-Bildschirmschoner – wähle dort „OLED Launcher“ für deine AOD-Uhr beim Laden."
+        ) {
+            try {
+                startActivity(Intent(Settings.ACTION_DREAM_SETTINGS))
+            } catch (_: Exception) {
+                startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS))
+            }
+        }
+        card.addView(dreamRow)
+        card.addView(createInnerDivider())
+
+        card.addView(
+            createToggleRow(
+                "Zen-Modus (nur Favoriten im Ruhezustand)",
+                "Blendet die normale A–Z-Liste im Ruhezustand aus, bis du das A–Z-Rad berührst.",
                 prefs.zenMode
             ) { prefs.zenMode = it }
         )

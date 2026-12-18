@@ -458,12 +458,12 @@ object UiKit {
 
 enum class IconType {
     SEARCH, SETTINGS, BACK, CLOSE, STAR, STAR_FILLED, EDIT, HIDE, INFO, TRASH, CHEVRON, HOME, PAUSE, FOCUS,
-    CLOCK, PALETTE, HAND, BELL, MOON, APPS
+    CLOCK, PALETTE, HAND, BELL, MOON, APPS, EYE_OPEN, EYE_OFF
 }
 
 class LineIconView(
     context: Context,
-    private val icon: IconType,
+    private var icon: IconType,
     tint: Int = Color.WHITE,
     private val sizeDp: Int = 20
 ) : View(context) {
@@ -488,6 +488,13 @@ class LineIconView(
         strokePaint.color = color
         fillPaint.color = color
         invalidate()
+    }
+
+    fun setIcon(newIcon: IconType) {
+        if (icon != newIcon) {
+            icon = newIcon
+            invalidate()
+        }
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -652,6 +659,17 @@ class LineIconView(
                 canvas.drawCircle(w * 0.70f, h * 0.32f, r, fillPaint)
                 canvas.drawCircle(w * 0.30f, h * 0.68f, r, fillPaint)
                 canvas.drawCircle(w * 0.70f, h * 0.68f, r, fillPaint)
+            }
+            IconType.EYE_OPEN -> {
+                rect.set(w * 0.14f, h * 0.30f, w * 0.86f, h * 0.70f)
+                canvas.drawOval(rect, strokePaint)
+                canvas.drawCircle(w * 0.50f, h * 0.50f, w * 0.12f, fillPaint)
+            }
+            IconType.EYE_OFF -> {
+                rect.set(w * 0.14f, h * 0.30f, w * 0.86f, h * 0.70f)
+                canvas.drawOval(rect, strokePaint)
+                canvas.drawCircle(w * 0.50f, h * 0.50f, w * 0.07f, strokePaint)
+                canvas.drawLine(w * 0.22f, h * 0.78f, w * 0.78f, h * 0.22f, strokePaint)
             }
         }
     }

@@ -142,9 +142,22 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getString(KEY_SWIPE_LEFT, null)
         set(value) = prefs.edit().putString(KEY_SWIPE_LEFT, value).apply()
 
+    // Ab v6.0 standardmäßig Pure-Always-On Ansicht beim Wisch nach rechts
     var swipeRightAction: String?
-        get() = prefs.getString(KEY_SWIPE_RIGHT, null)
-        set(value) = prefs.edit().putString(KEY_SWIPE_RIGHT, value).apply()
+        get() = if (prefs.contains(KEY_SWIPE_RIGHT_V6)) {
+            prefs.getString(KEY_SWIPE_RIGHT_V6, null)
+        } else {
+            ACTION_PURE_AOD
+        }
+        set(value) = prefs.edit().putString(KEY_SWIPE_RIGHT_V6, value).apply()
+
+    var pureAodAutoDim: Boolean
+        get() = prefs.getBoolean(KEY_PURE_AOD_DIM, true)
+        set(value) = prefs.edit().putBoolean(KEY_PURE_AOD_DIM, value).apply()
+
+    var showKeepAwakeButton: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_KEEP_AWAKE, true)
+        set(value) = prefs.edit().putBoolean(KEY_SHOW_KEEP_AWAKE, value).apply()
 
     var clockDoubleTapAction: String?
         get() = prefs.getString(KEY_CLOCK_DOUBLE_TAP, ACTION_CYCLE_MODE)
@@ -384,7 +397,7 @@ class LauncherPrefs(context: Context) {
     // --- JSON-Backup ---
     fun exportToJson(): String {
         val root = JSONObject()
-        root.put("version", 8)
+        root.put("version", 9)
         root.put("showClock", showClock)
         root.put("clockStyle", clockStyle)
         root.put("zenMode", zenMode)
@@ -424,6 +437,8 @@ class LauncherPrefs(context: Context) {
         root.put("dailyAnchor", dailyAnchor)
         root.put("swipeLeftAction", swipeLeftAction ?: JSONObject.NULL)
         root.put("swipeRightAction", swipeRightAction ?: JSONObject.NULL)
+        root.put("pureAodAutoDim", pureAodAutoDim)
+        root.put("showKeepAwakeButton", showKeepAwakeButton)
         root.put("clockDoubleTapAction", clockDoubleTapAction ?: JSONObject.NULL)
 
         root.put("favorites", JSONArray(getFavorites()))
@@ -501,7 +516,9 @@ class LauncherPrefs(context: Context) {
                 if (!root.has(name) || root.isNull(name)) null else root.optString(name, null)
 
             if (root.has("swipeLeftAction")) editor.putString(KEY_SWIPE_LEFT, optNullable("swipeLeftAction"))
-            if (root.has("swipeRightAction")) editor.putString(KEY_SWIPE_RIGHT, optNullable("swipeRightAction"))
+            if (root.has("swipeRightAction")) editor.putString(KEY_SWIPE_RIGHT_V6, optNullable("swipeRightAction"))
+            if (root.has("pureAodAutoDim")) editor.putBoolean(KEY_PURE_AOD_DIM, root.getBoolean("pureAodAutoDim"))
+            if (root.has("showKeepAwakeButton")) editor.putBoolean(KEY_SHOW_KEEP_AWAKE, root.getBoolean("showKeepAwakeButton"))
             if (root.has("clockDoubleTapAction")) editor.putString(KEY_CLOCK_DOUBLE_TAP, optNullable("clockDoubleTapAction"))
 
             fun readArray(name: String): List<String> {
@@ -557,8 +574,10 @@ class LauncherPrefs(context: Context) {
         const val ACTION_FLASHLIGHT = "__action_flashlight__"
         const val ACTION_CYCLE_MODE = "__action_cycle_mode__"
         const val ACTION_SEARCH = "__action_search__"
+        const val ACTION_PURE_AOD = "__action_pure_aod__"
 
         val BUILTIN_ACTIONS: List<Pair<String, String>> = listOf(
+            ACTION_PURE_AOD to "Aktion: Pure Always-On Ansicht",
             ACTION_FLASHLIGHT to "Aktion: Taschenlampe an/aus",
             ACTION_CYCLE_MODE to "Aktion: Modus wechseln (Alltag / Fokus / Nacht)",
             ACTION_SEARCH to "Aktion: App-Suche öffnen"
@@ -595,7 +614,9 @@ class LauncherPrefs(context: Context) {
         private const val KEY_PAUSE_SECONDS = "pause_seconds"
         private const val KEY_DAILY_ANCHOR = "daily_anchor"
         private const val KEY_SWIPE_LEFT = "swipe_left_app"
-        private const val KEY_SWIPE_RIGHT = "swipe_right_app"
+        private const val KEY_SWIPE_RIGHT_V6 = "swipe_right_action_v6"
+        private const val KEY_PURE_AOD_DIM = "pure_aod_auto_dim"
+        private const val KEY_SHOW_KEEP_AWAKE = "show_keep_awake_btn"
         private const val KEY_CLOCK_DOUBLE_TAP = "clock_double_tap_action"
         private const val KEY_ASKED_DEFAULT = "asked_default_launcher"
         private const val KEY_FAVORITES = "favorites_ordered"
