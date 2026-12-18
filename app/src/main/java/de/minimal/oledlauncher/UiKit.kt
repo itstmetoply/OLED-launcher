@@ -198,6 +198,7 @@ object UiKit {
     fun applyOledSystemBars(
         activity: Activity,
         hideStatusBar: Boolean = true,
+        hideNavBar: Boolean = false,
         adjustNothing: Boolean = false
     ) {
         val window = activity.window
@@ -212,13 +213,6 @@ object UiKit {
                 WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION
         )
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-        window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
-        window.decorView.setBackgroundColor(Color.BLACK)
-
-        @Suppress("DEPRECATION")
-        window.statusBarColor = Color.BLACK
-        @Suppress("DEPRECATION")
-        window.navigationBarColor = Color.BLACK
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val lp = window.attributes
@@ -244,14 +238,36 @@ object UiKit {
             controller.show(WindowInsetsCompat.Type.statusBars())
         }
 
-        // HyperOS/Android 14+ zeichnet beim Öffnen der Tastatur manchmal statusBarBackground hell – direkt schwarz übermalen
-        window.decorView.post {
-            window.decorView.setBackgroundColor(Color.BLACK)
-            window.decorView.findViewById<View>(android.R.id.statusBarBackground)?.apply {
-                setBackgroundColor(Color.BLACK)
-                alpha = if (hideStatusBar) 0f else 1f
-            }
-            window.decorView.findViewById<View>(android.R.id.navigationBarBackground)?.setBackgroundColor(Color.BLACK)
+        if (hideNavBar) {
+            controller.hide(WindowInsetsCompat.Type.navigationBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.navigationBars())
+        }
+
+        enforceBlackSystemBarViews(activity)
+        window.decorView.post { enforceBlackSystemBarViews(activity) }
+    }
+
+    /**
+     * Übermalt statusBarBackground, navigationBarBackground und DecorView hart mit #000000 (alpha=1f),
+     * damit HyperOS beim Öffnen der Tastatur (Gboard) keinen hellen #F4EFF7-Balken oben einblenden kann.
+     */
+    fun enforceBlackSystemBarViews(activity: Activity) {
+        val window = activity.window
+        window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
+        window.decorView.setBackgroundColor(Color.BLACK)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.BLACK
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.BLACK
+
+        window.decorView.findViewById<View>(android.R.id.statusBarBackground)?.apply {
+            setBackgroundColor(Color.BLACK)
+            alpha = 1f
+        }
+        window.decorView.findViewById<View>(android.R.id.navigationBarBackground)?.apply {
+            setBackgroundColor(Color.BLACK)
+            alpha = 1f
         }
     }
 

@@ -20,7 +20,11 @@ import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.Settings
 import android.text.Editable
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.util.TypedValue
 import android.view.Choreographer
 import android.view.GestureDetector
@@ -71,6 +75,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var metaTextView: TextView
     private lateinit var batteryBarView: BatteryBarView
     private lateinit var anchorTextView: TextView
+    private lateinit var notifContainer: LinearLayout
     private lateinit var iconsCol: LinearLayout
     private lateinit var searchIconView: LineIconView
     private lateinit var settingsIconView: LineIconView
@@ -81,6 +86,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var scrubberView: AlphabetScrubberView
     private lateinit var touchGlowView: TouchGlowView
     private lateinit var topStatusScrim: View
+    private lateinit var bottomNavScrim: View
 
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -94,6 +100,10 @@ class MainActivity : AppCompatActivity() {
 
     private var headerTapCount: Int = 0
     private var lastHeaderTapTime: Long = 0L
+    private val notifListener: () -> Unit = { updateNotificationSummary() }
+    private var activeNotifPackages: Set<String> = emptySet()
+    private var lastNavBarBottomPx: Int = 0
+    private var isImeOpen: Boolean = false
 
     private var currentBatteryPct: Int = 100
     private var currentBatteryCharging: Boolean = false
@@ -171,7 +181,7 @@ class MainActivity : AppCompatActivity() {
         listWavePullPx = UiKit.dpF(this, 34f)
         drumArcDepthPx = UiKit.dpF(this, 18f)
 
-        UiKit.applyOledSystemBars(this, prefs.hideStatusBar, adjustNothing = true)
+        UiKit.applyOledSystemBars(this, prefs.hideStatusBar, prefs.hideNavBar, adjustNothing = true)
         setupGestureDetectors()
         setContentView(buildUi())
 
@@ -185,14 +195,16 @@ class MainActivity : AppCompatActivity() {
         })
 
         registerSystemReceivers()
+        OledNotificationService.addListener(notifListener)
         updateClockAndPalette(shiftPixels = false)
+        updateNotificationSummary()
         reloadApps()
         maybeAskDefaultLauncherOnce()
     }
 
     override fun onResume() {
         super.onResume()
-        UiKit.applyOledSystemBars(this, prefs.hideStatusBar, adjustNothing = true)
+        UiKit.applyOledSystemBars(this, prefs.hideStatusBar, prefs.hideNavBar, adjustNothing = true)
         zenDrawerOpen = false
         capturedAppEntry = null
         capturedAdapterPos = -1
@@ -217,8 +229,13 @@ class MainActivity : AppCompatActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && ::prefs.isInitialized) {
-            UiKit.applyOledSystemBars(this, prefs.hideStatusBar, adjustNothing = true)
+            UiKit.applyOledSystemBars(this, prefs.hideStatusBar, prefs.hideNavBar, adjustNothing = true)
         }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        OledNotificationService.removeListener(notifListener)
     }
 
     override fun onDestroy() {
@@ -331,6 +348,8 @@ class MainActivity : AppCompatActivity() {
         val sidePadLeft = if (leftHanded) dp(42) else 0
         val sidePadRight = if (leftHanded) 0 else dp(42)
         listView.setPadding(sidePadLeft, dp(14), sidePadRight, listView.paddingBottom)
+        val scrubBottom = if (prefs.hideNavBar) dp(68) else lastNavBarBottomPx + dp(84)
+        scrubberView.setPadding(0, dp(10), 0, scrubBottom)
 
         touchGlowView.setAccentColor(palette.accent)
         if (!prefs.touchGlowEnabled || isEco) touchGlowView.clear()
@@ -591,8 +610,16 @@ class MainActivity : AppCompatActivity() {
         clockContainer.addView(dotClockView)
         clockContainer.addView(stackedClockView)
         clockContainer.addView(metaTextView)
+        notifContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            visibility = View.GONE
+            setPadding(dp(8), dp(8), dp(8), dp(2))
+        }
+
         clockContainer.addView(batteryBarView)
         clockContainer.addView(anchorTextView)
+        clockContainer.addView(notifContainer)
 
         iconsCol = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -883,38 +910,67 @@ class MainActivity : AppCompatActivity() {
 
         topStatusScrim = View(this).apply {
             setBackgroundColor(Color.BLACK)
+            elevation = dp(12).toFloat()
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(42),
+                dp(44),
                 Gravity.TOP
+            )
+        }
+
+        bottomNavScrim = View(this).apply {
+            setBackgroundColor(Color.BLACK)
+            elevation = dp(12).toFloat()
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                Gravity.BOTTOM
             )
         }
 
         root.addView(mainColumn)
         root.addView(touchGlowView)
         root.addView(topStatusScrim)
+        root.addView(bottomNavScrim)
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val navBarIgnoring = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.navigationBars())
+            val statusBarIgnoring = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars())
             val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            val topSafe = maxOf(bars.top, cutout.top)
 
+            val topSafe = maxOf(bars.top, cutout.top)
+            val scrimTopH = maxOf(topSafe, statusBarIgnoring.top)
             topFrame.setPadding(dp(16), topSafe + dp(24), dp(14), dp(12))
-            (topStatusScrim.layoutParams as FrameLayout.LayoutParams).height = topSafe
+            (topStatusScrim.layoutParams as FrameLayout.LayoutParams).height = scrimTopH
             topStatusScrim.requestLayout()
 
-            val bottomSafe = maxOf(bars.bottom, ime.bottom)
+            val effectiveNavBottom = if (prefs.hideNavBar) 0 else maxOf(bars.bottom, navBarIgnoring.bottom)
+            lastNavBarBottomPx = effectiveNavBottom
+            (bottomNavScrim.layoutParams as FrameLayout.LayoutParams).height =
+                if (ime.bottom > 0 || prefs.hideNavBar) 0 else effectiveNavBottom
+            bottomNavScrim.requestLayout()
+
+            isImeOpen = insets.isVisible(WindowInsetsCompat.Type.ime()) || ime.bottom > 0
+            val bottomSafe = maxOf(effectiveNavBottom, ime.bottom)
             val sidePadLeft = if (prefs.leftHandedMode) dp(42) else 0
             val sidePadRight = if (prefs.leftHandedMode) 0 else dp(42)
             listView.setPadding(sidePadLeft, dp(14), sidePadRight, bottomSafe + dp(52))
-            scrubberView.setPadding(0, dp(10), 0, bars.bottom + dp(84))
-            (bottomFade.layoutParams as FrameLayout.LayoutParams).height = bars.bottom + dp(56)
+
+            val scrubBottom = if (prefs.hideNavBar) dp(68) else effectiveNavBottom + dp(84)
+            scrubberView.setPadding(0, dp(10), 0, scrubBottom)
+            scrubberView.visibility = if (isImeOpen || currentQuery.isNotBlank()) View.GONE else View.VISIBLE
+
+            (bottomFade.layoutParams as FrameLayout.LayoutParams).height = effectiveNavBottom + dp(56)
             bottomFade.requestLayout()
 
-            // Wenn HyperOS beim Öffnen der Tastatur die Statusleiste/Schutzfläche weiß einblendet, sofort wieder schwarz verstecken
-            if (prefs.hideStatusBar && (insets.isVisible(WindowInsetsCompat.Type.statusBars()) || ime.bottom > 0)) {
-                UiKit.applyOledSystemBars(this, true, adjustNothing = true)
+            // HyperOS-Schutz: Status- & Nav-Bar-Hintergrund bei jedem Insets-Event (besonders Tastatur!) hart auf #000000 halten
+            UiKit.enforceBlackSystemBarViews(this)
+            val needRehideStatus = prefs.hideStatusBar && (insets.isVisible(WindowInsetsCompat.Type.statusBars()) || isImeOpen)
+            val needRehideNav = prefs.hideNavBar && !isImeOpen && insets.isVisible(WindowInsetsCompat.Type.navigationBars())
+            if (needRehideStatus || needRehideNav) {
+                UiKit.applyOledSystemBars(this, prefs.hideStatusBar, prefs.hideNavBar, adjustNothing = true)
             }
 
             listView.post { applyListTransforms() }
@@ -1300,6 +1356,258 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateNotificationSummary() {
+        if (!::notifContainer.isInitialized) return
+        notifContainer.removeAllViews()
+
+        if (!prefs.notifEnabled || !OledNotificationService.isAccessEnabled(this)) {
+            notifContainer.visibility = View.GONE
+            if (activeNotifPackages.isNotEmpty()) {
+                activeNotifPackages = emptySet()
+                if (::adapter.isInitialized) adapter.notifyDataSetChanged()
+            }
+            return
+        }
+
+        val focusMode = prefs.isFocusEffective()
+        val visible = OledNotificationService.getActiveNotifications()
+            .filter { prefs.shouldShowNotification(it, focusMode) }
+
+        val newPkgSet = visible.map { it.packageName }.toSet()
+        if (newPkgSet != activeNotifPackages) {
+            activeNotifPackages = newPkgSet
+            if (::adapter.isInitialized) adapter.notifyDataSetChanged()
+        }
+
+        if (visible.isEmpty()) {
+            notifContainer.visibility = View.GONE
+            return
+        }
+
+        notifContainer.visibility = View.VISIBLE
+
+        if (prefs.notifShowPreview) {
+            val previewItems = visible.take(2)
+            for (item in previewItems) {
+                val snippet = buildString {
+                    append(item.appLabel)
+                    val body = when {
+                        item.title.isNotEmpty() && item.text.isNotEmpty() -> "${item.title}: ${item.text}"
+                        item.title.isNotEmpty() -> item.title
+                        else -> item.text
+                    }
+                    if (body.isNotEmpty()) {
+                        append(" · ")
+                        append(body)
+                    }
+                }
+                notifContainer.addView(TextView(this).apply {
+                    text = snippet
+                    setTextColor(palette.anchorText)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    typeface = UiKit.typefaceFor(this@MainActivity, 0, bold = false)
+                    isSingleLine = true
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    maxWidth = dp(290)
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(dp(8), dp(3), dp(8), dp(3))
+                    setOnClickListener { showNotificationDetailSheet(item.packageName) }
+                })
+            }
+            if (visible.size > 2) {
+                notifContainer.addView(TextView(this).apply {
+                    text = "+${visible.size - 2} weitere"
+                    setTextColor(palette.metaText)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+                    typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
+                    letterSpacing = 0.08f
+                    setPadding(dp(6), dp(2), dp(6), dp(2))
+                    setOnClickListener { showNotificationDetailSheet(null) }
+                })
+            }
+        } else {
+            // Kompakte AOD-Chips: App-Name + Anzahl (antippen zeigt einzelne Benachrichtigungen)
+            val grouped = linkedMapOf<String, MutableList<NotifItem>>()
+            for (item in visible) {
+                grouped.getOrPut(item.packageName) { mutableListOf() }.add(item)
+            }
+            val chipRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+            val entries = grouped.entries.take(3)
+            entries.forEachIndexed { idx, (pkg, items) ->
+                val appName = items.first().appLabel
+                val labelText = if (items.size > 1) "$appName ${items.size}" else appName
+                chipRow.addView(TextView(this).apply {
+                    text = labelText
+                    setTextColor(palette.anchorText)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                    typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
+                    letterSpacing = 0.06f
+                    setPadding(dp(6), dp(4), dp(6), dp(4))
+                    setOnClickListener { showNotificationDetailSheet(pkg) }
+                })
+                if (idx < entries.lastIndex) {
+                    chipRow.addView(TextView(this).apply {
+                        text = "·"
+                        setTextColor(palette.metaText)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                    })
+                }
+            }
+            if (grouped.size > 3) {
+                chipRow.addView(TextView(this).apply {
+                    text = " +${grouped.size - 3}"
+                    setTextColor(palette.metaText)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+                    typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
+                    setPadding(dp(4), dp(4), dp(4), dp(4))
+                    setOnClickListener { showNotificationDetailSheet(null) }
+                })
+            }
+            notifContainer.addView(chipRow)
+        }
+    }
+
+    private fun showNotificationDetailSheet(filterPackage: String?) {
+        val focusMode = prefs.isFocusEffective()
+        val items = OledNotificationService.getActiveNotifications()
+            .filter { prefs.shouldShowNotification(it, focusMode) }
+            .filter { filterPackage == null || it.packageName == filterPackage }
+
+        if (items.isEmpty()) {
+            Toast.makeText(this, "Keine aktiven Benachrichtigungen", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        var dialogRef: Dialog? = null
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        val headerTitle = if (filterPackage != null) items.first().appLabel else "Benachrichtigungen (${items.size})"
+        val hdrRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(10))
+        }
+        hdrRow.addView(TextView(this).apply {
+            text = headerTitle
+            setTextColor(UiKit.TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+            typeface = UiKit.typefaceFor(this@MainActivity, prefs.fontStyle, bold = true)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        if (items.size > 1) {
+            hdrRow.addView(TextView(this).apply {
+                text = "Alle löschen"
+                setTextColor(UiKit.TEXT_MUTED)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
+                setPadding(dp(8), dp(6), dp(2), dp(6))
+                setOnClickListener {
+                    OledNotificationService.dismissAll(items.map { it.key })
+                    dialogRef?.dismiss()
+                    mainHandler.postDelayed({ updateNotificationSummary() }, 200L)
+                }
+            })
+        }
+        content.addView(hdrRow)
+
+        val scroll = android.widget.ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+
+        for (item in items) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = UiKit.cardDrawable(this@MainActivity, 14f, UiKit.SURFACE_ELEVATED, UiKit.BORDER_SUBTLE)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(8) }
+            }
+
+            val topRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            topRow.addView(TextView(this).apply {
+                text = if (filterPackage == null) "${item.appLabel} · ${item.title}".trim(' ', '·') else item.title.ifEmpty { item.appLabel }
+                setTextColor(UiKit.TEXT_PRIMARY)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                typeface = UiKit.typefaceFor(this@MainActivity, 0, bold = true)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            topRow.addView(TextView(this).apply {
+                text = timeFmt.format(Date(item.postTime))
+                setTextColor(UiKit.TEXT_MUTED)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
+            })
+            card.addView(topRow)
+
+            if (item.text.isNotEmpty()) {
+                card.addView(TextView(this).apply {
+                    text = item.text
+                    setTextColor(UiKit.TEXT_SECONDARY)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    maxLines = 4
+                    setPadding(0, dp(4), 0, dp(8))
+                })
+            }
+
+            val btnRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+            }
+            btnRow.addView(TextView(this).apply {
+                text = "Löschen"
+                setTextColor(UiKit.TEXT_MUTED)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                setOnClickListener {
+                    OledNotificationService.dismiss(item.key)
+                    dialogRef?.dismiss()
+                    mainHandler.postDelayed({ updateNotificationSummary() }, 180L)
+                }
+            })
+            btnRow.addView(TextView(this).apply {
+                text = "Öffnen"
+                setTextColor(palette.accent)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                typeface = UiKit.monoTypeface(this@MainActivity, bold = true)
+                setPadding(dp(12), dp(6), dp(4), dp(6))
+                setOnClickListener {
+                    dialogRef?.dismiss()
+                    try {
+                        if (item.contentIntent != null) {
+                            item.contentIntent.send()
+                        } else {
+                            val launch = packageManager.getLaunchIntentForPackage(item.packageName)
+                            if (launch != null) startActivity(launch)
+                        }
+                    } catch (_: Exception) {
+                        val launch = packageManager.getLaunchIntentForPackage(item.packageName)
+                        if (launch != null) startActivity(launch)
+                    }
+                }
+            })
+            card.addView(btnRow)
+            list.addView(card)
+        }
+
+        scroll.addView(list)
+        content.addView(scroll)
+        dialogRef = UiKit.showBottomSheet(this, content, mainColumn, isEffectiveBlur())
+    }
+
     private fun showAnchorSheet() {
         var dialogRef: Dialog? = null
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -1646,7 +1954,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        scrubberView.visibility = View.VISIBLE
+        scrubberView.visibility = if (isImeOpen) View.GONE else View.VISIBLE
 
         val activeApps = if (focusActive) {
             allVisibleApps.filterNot { focusBlocked.contains(it.componentKey) }
@@ -1764,11 +2072,13 @@ class MainActivity : AppCompatActivity() {
         searchInput.requestFocus()
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         imm?.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT)
-        mainHandler.postDelayed({
-            if (!isFinishing && !isDestroyed) {
-                UiKit.applyOledSystemBars(this, prefs.hideStatusBar, adjustNothing = true)
-            }
-        }, 120L)
+        for (delayMs in longArrayOf(0L, 80L, 220L, 450L)) {
+            mainHandler.postDelayed({
+                if (!isFinishing && !isDestroyed) {
+                    UiKit.applyOledSystemBars(this, prefs.hideStatusBar, prefs.hideNavBar, adjustNothing = true)
+                }
+            }, delayMs)
+        }
     }
 
     private fun closeSearch() {
@@ -2023,7 +2333,27 @@ class MainActivity : AppCompatActivity() {
                     val leftHand = prefs.leftHandedMode
                     val col = if (row.isFavoriteSection) palette.favText else palette.appText
                     tv.setPadding(if (leftHand) dp(14) else dp(24), padV, if (leftHand) dp(24) else dp(14), padV)
-                    tv.text = row.entry.label
+                    val hasNotifDot = prefs.notifEnabled &&
+                        prefs.notifShowDotOnApps &&
+                        activeNotifPackages.contains(row.entry.packageName)
+                    if (hasNotifDot) {
+                        val ssb = SpannableStringBuilder()
+                        if (leftHand) {
+                            ssb.append("●  ")
+                            ssb.setSpan(ForegroundColorSpan(palette.accent), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            ssb.setSpan(RelativeSizeSpan(0.48f), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            ssb.append(row.entry.label)
+                        } else {
+                            ssb.append(row.entry.label)
+                            val dotStart = ssb.length + 2
+                            ssb.append("  ●")
+                            ssb.setSpan(ForegroundColorSpan(palette.accent), dotStart, dotStart + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            ssb.setSpan(RelativeSizeSpan(0.48f), dotStart, dotStart + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        }
+                        tv.text = ssb
+                    } else {
+                        tv.text = row.entry.label
+                    }
                     tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.textSizeSp)
                     tv.typeface = UiKit.typefaceFor(this@MainActivity, prefs.fontStyle, bold = row.isFavoriteSection)
                     tv.paint.isFakeBoldText = row.isFavoriteSection

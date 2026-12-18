@@ -38,6 +38,11 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_HIDE_STATUS_BAR_V5, true)
         set(value) = prefs.edit().putBoolean(KEY_HIDE_STATUS_BAR_V5, value).apply()
 
+    // Optional: Navigations-Tasten unten ausblenden (per Wisch von unten kurz einblendbar)
+    var hideNavBar: Boolean
+        get() = prefs.getBoolean(KEY_HIDE_NAV_BAR, false)
+        set(value) = prefs.edit().putBoolean(KEY_HIDE_NAV_BAR, value).apply()
+
     var pixelShiftEnabled: Boolean
         get() = prefs.getBoolean(KEY_PIXEL_SHIFT, true)
         set(value) = prefs.edit().putBoolean(KEY_PIXEL_SHIFT, value).apply()
@@ -139,6 +144,84 @@ class LauncherPrefs(context: Context) {
     var clockDoubleTapAction: String?
         get() = prefs.getString(KEY_CLOCK_DOUBLE_TAP, ACTION_CYCLE_MODE)
         set(value) = prefs.edit().putString(KEY_CLOCK_DOUBLE_TAP, value).apply()
+
+
+    // --- Benachrichtigungen (AOD) ---
+    var notifEnabled: Boolean
+        get() = prefs.getBoolean(KEY_NOTIF_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_NOTIF_ENABLED, value).apply()
+
+    var notifShowPreview: Boolean
+        get() = prefs.getBoolean(KEY_NOTIF_PREVIEW, false)
+        set(value) = prefs.edit().putBoolean(KEY_NOTIF_PREVIEW, value).apply()
+
+    var notifShowDotOnApps: Boolean
+        get() = prefs.getBoolean(KEY_NOTIF_DOT_APPS, true)
+        set(value) = prefs.edit().putBoolean(KEY_NOTIF_DOT_APPS, value).apply()
+
+    var notifCatMessenger: Boolean
+        get() = prefs.getBoolean(KEY_NOTIF_CAT_MESSENGER, true)
+        set(value) = prefs.edit().putBoolean(KEY_NOTIF_CAT_MESSENGER, value).apply()
+
+    var notifCatSocial: Boolean
+        get() = prefs.getBoolean(KEY_NOTIF_CAT_SOCIAL, true)
+        set(value) = prefs.edit().putBoolean(KEY_NOTIF_CAT_SOCIAL, value).apply()
+
+    var notifCatMail: Boolean
+        get() = prefs.getBoolean(KEY_NOTIF_CAT_MAIL, true)
+        set(value) = prefs.edit().putBoolean(KEY_NOTIF_CAT_MAIL, value).apply()
+
+    var notifCatOther: Boolean
+        get() = prefs.getBoolean(KEY_NOTIF_CAT_OTHER, false)
+        set(value) = prefs.edit().putBoolean(KEY_NOTIF_CAT_OTHER, value).apply()
+
+    var notifFocusFilter: Boolean
+        get() = prefs.getBoolean(KEY_NOTIF_FOCUS_FILTER, true)
+        set(value) = prefs.edit().putBoolean(KEY_NOTIF_FOCUS_FILTER, value).apply()
+
+    fun getNotifAllowedApps(): Set<String> =
+        prefs.getStringSet(KEY_NOTIF_ALLOWED, emptySet())?.toSet() ?: emptySet()
+
+    fun getNotifMutedApps(): Set<String> =
+        prefs.getStringSet(KEY_NOTIF_MUTED, emptySet())?.toSet() ?: emptySet()
+
+    // 0 = Standard (Kategorie), 1 = Immer zeigen, 2 = Stumm
+    fun getAppNotifRule(packageName: String): Int = when {
+        getNotifAllowedApps().contains(packageName) -> 1
+        getNotifMutedApps().contains(packageName) -> 2
+        else -> 0
+    }
+
+    fun cycleAppNotifRule(packageName: String): Int {
+        val next = (getAppNotifRule(packageName) + 1) % 3
+        val allowed = getNotifAllowedApps().toMutableSet()
+        val muted = getNotifMutedApps().toMutableSet()
+        allowed.remove(packageName)
+        muted.remove(packageName)
+        if (next == 1) allowed.add(packageName)
+        if (next == 2) muted.add(packageName)
+        prefs.edit()
+            .putStringSet(KEY_NOTIF_ALLOWED, allowed)
+            .putStringSet(KEY_NOTIF_MUTED, muted)
+            .apply()
+        return next
+    }
+
+    fun shouldShowNotification(item: NotifItem, focusMode: Boolean): Boolean {
+        if (!notifEnabled) return false
+        val rule = getAppNotifRule(item.packageName)
+        if (rule == 2) return false
+        if (rule == 1) return true
+        if (focusMode && notifFocusFilter) {
+            return item.category == NotifCategory.MESSENGER || item.category == NotifCategory.MAIL_CALENDAR
+        }
+        return when (item.category) {
+            NotifCategory.MESSENGER -> notifCatMessenger
+            NotifCategory.SOCIAL -> notifCatSocial
+            NotifCategory.MAIL_CALENDAR -> notifCatMail
+            NotifCategory.OTHER -> notifCatOther
+        }
+    }
 
     var askedDefaultLauncher: Boolean
         get() = prefs.getBoolean(KEY_ASKED_DEFAULT, false)
@@ -303,6 +386,15 @@ class LauncherPrefs(context: Context) {
         root.put("curved3dEnabled", curved3dEnabled)
         root.put("showBattery", showBattery)
         root.put("hideStatusBar", hideStatusBar)
+        root.put("hideNavBar", hideNavBar)
+        root.put("notifEnabled", notifEnabled)
+        root.put("notifShowPreview", notifShowPreview)
+        root.put("notifShowDotOnApps", notifShowDotOnApps)
+        root.put("notifCatMessenger", notifCatMessenger)
+        root.put("notifCatSocial", notifCatSocial)
+        root.put("notifCatMail", notifCatMail)
+        root.put("notifCatOther", notifCatOther)
+        root.put("notifFocusFilter", notifFocusFilter)
         root.put("pixelShiftEnabled", pixelShiftEnabled)
         root.put("ambientDimPercent", ambientDimPercent)
         root.put("centerAlign", centerAlign)
@@ -333,6 +425,8 @@ class LauncherPrefs(context: Context) {
         root.put("hiddenApps", JSONArray(getHiddenApps().toList()))
         root.put("focusBlockedApps", JSONArray(getFocusBlockedApps().toList()))
         root.put("pausedApps", JSONArray(getPausedApps().toList()))
+        root.put("notifAllowedApps", JSONArray(getNotifAllowedApps().toList()))
+        root.put("notifMutedApps", JSONArray(getNotifMutedApps().toList()))
 
         val renames = JSONObject()
         val usage = JSONObject()
@@ -365,6 +459,15 @@ class LauncherPrefs(context: Context) {
             if (root.has("curved3dEnabled")) editor.putBoolean(KEY_CURVED_3D, root.getBoolean("curved3dEnabled"))
             if (root.has("showBattery")) editor.putBoolean(KEY_SHOW_BATTERY, root.getBoolean("showBattery"))
             if (root.has("hideStatusBar")) editor.putBoolean(KEY_HIDE_STATUS_BAR_V5, root.getBoolean("hideStatusBar"))
+            if (root.has("hideNavBar")) editor.putBoolean(KEY_HIDE_NAV_BAR, root.getBoolean("hideNavBar"))
+            if (root.has("notifEnabled")) editor.putBoolean(KEY_NOTIF_ENABLED, root.getBoolean("notifEnabled"))
+            if (root.has("notifShowPreview")) editor.putBoolean(KEY_NOTIF_PREVIEW, root.getBoolean("notifShowPreview"))
+            if (root.has("notifShowDotOnApps")) editor.putBoolean(KEY_NOTIF_DOT_APPS, root.getBoolean("notifShowDotOnApps"))
+            if (root.has("notifCatMessenger")) editor.putBoolean(KEY_NOTIF_CAT_MESSENGER, root.getBoolean("notifCatMessenger"))
+            if (root.has("notifCatSocial")) editor.putBoolean(KEY_NOTIF_CAT_SOCIAL, root.getBoolean("notifCatSocial"))
+            if (root.has("notifCatMail")) editor.putBoolean(KEY_NOTIF_CAT_MAIL, root.getBoolean("notifCatMail"))
+            if (root.has("notifCatOther")) editor.putBoolean(KEY_NOTIF_CAT_OTHER, root.getBoolean("notifCatOther"))
+            if (root.has("notifFocusFilter")) editor.putBoolean(KEY_NOTIF_FOCUS_FILTER, root.getBoolean("notifFocusFilter"))
             if (root.has("pixelShiftEnabled")) editor.putBoolean(KEY_PIXEL_SHIFT, root.getBoolean("pixelShiftEnabled"))
             if (root.has("ambientDimPercent")) editor.putInt(KEY_AMBIENT_DIM, root.getInt("ambientDimPercent").coerceIn(25, 100))
             if (root.has("centerAlign")) editor.putBoolean(KEY_CENTER_ALIGN, root.getBoolean("centerAlign"))
@@ -409,6 +512,8 @@ class LauncherPrefs(context: Context) {
             if (root.has("hiddenApps")) editor.putStringSet(KEY_HIDDEN, readArray("hiddenApps").toSet())
             if (root.has("focusBlockedApps")) editor.putStringSet(KEY_FOCUS_BLOCKED, readArray("focusBlockedApps").toSet())
             if (root.has("pausedApps")) editor.putStringSet(KEY_PAUSED_APPS, readArray("pausedApps").toSet())
+            if (root.has("notifAllowedApps")) editor.putStringSet(KEY_NOTIF_ALLOWED, readArray("notifAllowedApps").toSet())
+            if (root.has("notifMutedApps")) editor.putStringSet(KEY_NOTIF_MUTED, readArray("notifMutedApps").toSet())
 
             val renames = root.optJSONObject("customLabels")
             if (renames != null) {
@@ -493,5 +598,16 @@ class LauncherPrefs(context: Context) {
         private const val KEY_PAUSED_APPS = "paused_apps"
         private const val KEY_RENAME_PREFIX = "rename_"
         private const val KEY_USAGE_PREFIX = "usage_"
+        private const val KEY_NOTIF_ENABLED = "notif_enabled"
+        private const val KEY_NOTIF_PREVIEW = "notif_preview"
+        private const val KEY_NOTIF_CAT_MESSENGER = "notif_cat_messenger"
+        private const val KEY_NOTIF_CAT_SOCIAL = "notif_cat_social"
+        private const val KEY_NOTIF_CAT_MAIL = "notif_cat_mail"
+        private const val KEY_NOTIF_CAT_OTHER = "notif_cat_other"
+        private const val KEY_NOTIF_FOCUS_FILTER = "notif_focus_filter"
+        private const val KEY_NOTIF_ALLOWED = "notif_allowed_apps"
+        private const val KEY_NOTIF_MUTED = "notif_muted_apps"
+        private const val KEY_HIDE_NAV_BAR = "hide_nav_bar"
+        private const val KEY_NOTIF_DOT_APPS = "notif_dot_on_apps"
     }
 }
