@@ -80,6 +80,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var searchIconView: LineIconView
     private lateinit var settingsIconView: LineIconView
     private lateinit var letterLoupeView: LetterLoupeView
+    private lateinit var magnetLockBar: View
     private lateinit var searchContainer: LinearLayout
     private lateinit var searchInput: EditText
     private lateinit var listView: ListView
@@ -123,6 +124,9 @@ class MainActivity : AppCompatActivity() {
     private var drumArcDepthPx: Float = 0f
     private var capturedAppEntry: AppEntry? = null
     private var capturedAdapterPos: Int = -1
+    private var magnetAnchorY: Float = 0f
+    private var magnetLastX: Float = 0f
+    private var magnetLastY: Float = 0f
     private val rowSuctionMap = HashMap<View, Float>()
     private val rowBlurCache = HashMap<View, Float>()
     private var clockBlurRadius: Float = 0f
@@ -223,6 +227,7 @@ class MainActivity : AppCompatActivity() {
         scrubberView.resetGesture()
         letterLoupeView.alpha = 0f
         letterLoupeView.visibility = View.GONE
+        hideMagnetLockBar()
         syncImeAndScrubberVisibility()
 
         OledNotificationService.addListener(notifListener)
@@ -256,6 +261,7 @@ class MainActivity : AppCompatActivity() {
             letterLoupeView.alpha = 0f
             letterLoupeView.visibility = View.GONE
         }
+        hideMagnetLockBar()
         activeWaveAmt = 0f
         activeMagnetAmt = 0f
         activeProximity = 0f
@@ -373,6 +379,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         letterLoupeView.setAccentColor(palette.accent)
+        if (::magnetLockBar.isInitialized) {
+            magnetLockBar.background = UiKit.pillDrawable(this, palette.accent)
+        }
 
         val sidePadLeft = if (leftHanded) dp(42) else 0
         val sidePadRight = if (leftHanded) 0 else dp(42)
@@ -412,13 +421,13 @@ class MainActivity : AppCompatActivity() {
                 stackedClockView.visibility = View.VISIBLE
                 dotClockView.visibility = View.GONE
                 timeTextView.visibility = View.GONE
-                metaTextView.setPadding(0, dp(10), 0, 0)
+                metaTextView.setPadding(dp(12), dp(6), dp(12), 0)
             }
             1 -> {
                 stackedClockView.visibility = View.GONE
                 dotClockView.visibility = View.VISIBLE
                 timeTextView.visibility = View.GONE
-                metaTextView.setPadding(0, dp(12), 0, 0)
+                metaTextView.setPadding(dp(12), dp(8), dp(12), 0)
             }
             2 -> {
                 stackedClockView.visibility = View.GONE
@@ -556,7 +565,7 @@ class MainActivity : AppCompatActivity() {
 
         // Großer, zentrierter Always-On Header
         topFrame = FrameLayout(this).apply {
-            setPadding(dp(16), dp(36), dp(14), dp(14))
+            setPadding(dp(16), dp(14), dp(14), dp(8))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -566,7 +575,7 @@ class MainActivity : AppCompatActivity() {
         clockContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(8), dp(12), dp(8), dp(6))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -650,7 +659,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_HORIZONTAL
             visibility = View.GONE
             maxLines = 1
-            setPadding(dp(12), dp(8), dp(12), dp(2))
+            setPadding(dp(12), dp(6), dp(12), dp(2))
             setOnClickListener { showAnchorSheet() }
         }
 
@@ -909,9 +918,22 @@ class MainActivity : AppCompatActivity() {
                 if (prefs.hapticFeedback) {
                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 }
-                if (!magnetActive) {
+                if (magnetActive) {
+                    val lockedRow = rows.getOrNull(lastScrubbedAdapterPos) as? ListRow.App
+                    if (lockedRow != null) {
+                        capturedAdapterPos = lastScrubbedAdapterPos
+                        capturedAppEntry = lockedRow.entry
+                    } else {
+                        capturedAdapterPos = -1
+                        capturedAppEntry = null
+                    }
+                    magnetAnchorY = scrubberView.currentFingerY
+                    magnetLastX = scrubberView.currentFingerScreenX
+                    magnetLastY = scrubberView.currentFingerY
+                } else {
                     capturedAppEntry = null
                     capturedAdapterPos = -1
+                    hideMagnetLockBar()
                 }
             }
             onScrubStateChanged = { active, launchCaptured ->
@@ -956,6 +978,18 @@ class MainActivity : AppCompatActivity() {
         contentArea.addView(listView)
         contentArea.addView(topFade)
         contentArea.addView(bottomFade)
+        magnetLockBar = View(this).apply {
+            background = UiKit.pillDrawable(this@MainActivity, palette.accent)
+            visibility = View.GONE
+            alpha = 0f
+            layoutParams = FrameLayout.LayoutParams(
+                dp(3),
+                dp(20),
+                Gravity.TOP or Gravity.START
+            )
+        }
+
+        contentArea.addView(magnetLockBar)
         contentArea.addView(scrubberView)
         contentArea.addView(letterLoupeView)
 
@@ -1004,7 +1038,7 @@ class MainActivity : AppCompatActivity() {
 
             val topSafe = maxOf(bars.top, cutout.top)
             val scrimTopH = maxOf(topSafe, statusBarIgnoring.top)
-            topFrame.setPadding(dp(16), topSafe + dp(24), dp(14), dp(12))
+            topFrame.setPadding(dp(16), topSafe + dp(6), dp(14), dp(8))
             (topStatusScrim.layoutParams as FrameLayout.LayoutParams).height = scrimTopH
             topStatusScrim.requestLayout()
 
@@ -1094,35 +1128,106 @@ class MainActivity : AppCompatActivity() {
         val focusY = activeFingerY - dp(10).toFloat()
 
         val firstPos = listView.firstVisiblePosition
+        val lastVisPos = firstPos + count - 1
         var bestChildIndex = -1
-        var bestAdapterPos = -1
-        var bestApp: AppEntry? = null
-        var bestDist = Float.MAX_VALUE
 
         if (activeMagnetLocked) {
-            for (i in 0 until count) {
-                val adapterPos = firstPos + i
-                val row = rows.getOrNull(adapterPos) as? ListRow.App ?: continue
-                val child = listView.getChildAt(i) ?: continue
-                val cy = child.top + child.height * 0.5f
-                val dist = abs(cy - focusY)
-                if (dist < bestDist) {
-                    bestDist = dist
-                    bestChildIndex = i
-                    bestAdapterPos = adapterPos
-                    bestApp = row.entry
+            // 1) Falls noch keine gültige sichtbare App verriegelt ist, genau einmal sauber einrasten
+            val isLockedVisible = capturedAdapterPos in firstPos..lastVisPos &&
+                rows.getOrNull(capturedAdapterPos) is ListRow.App
+
+            if (!isLockedVisible) {
+                val scrubbedApp = rows.getOrNull(lastScrubbedAdapterPos) as? ListRow.App
+                if (scrubbedApp != null && lastScrubbedAdapterPos in firstPos..lastVisPos) {
+                    capturedAdapterPos = lastScrubbedAdapterPos
+                    capturedAppEntry = scrubbedApp.entry
+                    magnetAnchorY = activeFingerY
+                } else {
+                    var nearestPos = -1
+                    var nearestApp: AppEntry? = null
+                    var nearestDist = Float.MAX_VALUE
+                    for (i in 0 until count) {
+                        val adapterPos = firstPos + i
+                        val row = rows.getOrNull(adapterPos) as? ListRow.App ?: continue
+                        val child = listView.getChildAt(i) ?: continue
+                        val cy = child.top + child.height * 0.5f
+                        val dist = abs(cy - focusY)
+                        if (dist < nearestDist) {
+                            nearestDist = dist
+                            nearestPos = adapterPos
+                            nearestApp = row.entry
+                        }
+                    }
+                    if (nearestPos != -1) {
+                        capturedAdapterPos = nearestPos
+                        capturedAppEntry = nearestApp
+                        magnetAnchorY = activeFingerY
+                    }
+                }
+            } else {
+                // 2) Ruhige Hysterese im Magneten: horizontales Weiterziehen nach links verstellt NICHTS
+                val frameDx = abs(activeFingerScreenX - magnetLastX)
+                val frameDy = abs(activeFingerY - magnetLastY)
+                magnetLastX = activeFingerScreenX
+                magnetLastY = activeFingerY
+
+                // Bei überwiegend seitlicher Bewegung kleinen Daumen-Bogen weich schlucken
+                if (frameDx > frameDy * 1.30f && frameDx > dp(1).toFloat()) {
+                    magnetAnchorY += (activeFingerY - magnetAnchorY) * 0.30f
+                }
+
+                val stepThresholdPx = when (prefs.magnetSensitivity) {
+                    2 -> dp(22).toFloat() // Direkt
+                    1 -> dp(36).toFloat() // Mittel
+                    else -> dp(52).toFloat() // Ruhig (Standard)
+                }
+
+                val dyFromAnchor = activeFingerY - magnetAnchorY
+                if (abs(dyFromAnchor) >= stepThresholdPx) {
+                    val dir = if (dyFromAnchor > 0f) 1 else -1
+                    var nextPos = capturedAdapterPos + dir
+                    var foundPos = -1
+                    var foundApp: AppEntry? = null
+                    while (nextPos in firstPos..lastVisPos) {
+                        val candidate = rows.getOrNull(nextPos) as? ListRow.App
+                        if (candidate != null) {
+                            foundPos = nextPos
+                            foundApp = candidate.entry
+                            break
+                        }
+                        nextPos += dir
+                    }
+                    if (foundPos != -1 && foundPos != capturedAdapterPos) {
+                        capturedAdapterPos = foundPos
+                        capturedAppEntry = foundApp
+                        lastScrubbedAdapterPos = foundPos
+                        magnetAnchorY = activeFingerY
+                        if (prefs.hapticFeedback) {
+                            listView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                    } else {
+                        magnetAnchorY = activeFingerY
+                    }
                 }
             }
-            if (bestAdapterPos != -1 && bestAdapterPos != capturedAdapterPos) {
-                capturedAdapterPos = bestAdapterPos
-                capturedAppEntry = bestApp
-                if (prefs.hapticFeedback) {
-                    listView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                }
+
+            if (capturedAdapterPos in firstPos..lastVisPos) {
+                bestChildIndex = capturedAdapterPos - firstPos
             }
         } else if (!interacting) {
             rowSuctionMap.clear()
+            hideMagnetLockBar()
+        } else {
+            hideMagnetLockBar()
         }
+
+        // Aktuell anvisierte Zeile für deutliche Vorschau schon am Rand (vor dem Magneten)
+        val previewChildIndex = if (!activeMagnetLocked && lastScrubbedAdapterPos in firstPos..lastVisPos) {
+            lastScrubbedAdapterPos - firstPos
+        } else {
+            -1
+        }
+        var lockBarUpdated = false
 
         // Großzügiger Daumen-Sicherheitsabstand, damit der Name NIEMALS unter dem Finger landet
         val thumbSafeClearancePx = dp(52).toFloat()
@@ -1231,8 +1336,15 @@ class MainActivity : AppCompatActivity() {
                 child.alpha = (baseDepthAlpha * (1f - cleanSuction) + 1f * cleanSuction).coerceIn(0.55f, 1f)
                 blendTextColor(child, palette.capturedText, cleanSuction)
                 setRowBlur(child, 0f)
+
+                if (activeMagnetLocked && i == bestChildIndex && cleanSuction > 0.08f) {
+                    updateMagnetLockBar(child, textStart, textEnd, cleanSuction, rightAligned, leftHanded)
+                    lockBarUpdated = true
+                }
             } else {
-                val waveShift = lift * listWavePullPx * waveDir * (1f - mNorm * 0.58f)
+                val isPreviewTarget = (i == previewChildIndex) && wNorm > 0.05f
+                val waveShift = lift * listWavePullPx * waveDir * (1f - mNorm * 0.58f) +
+                    if (isPreviewTarget) waveDir * dp(10).toFloat() * wNorm else 0f
                 child.translationX = baseArcX + waveShift
 
                 val partY = if (bestChildIndex != -1 && mNorm > 0.02f) {
@@ -1247,28 +1359,84 @@ class MainActivity : AppCompatActivity() {
                 }
                 child.translationY = partY
 
-                child.rotationX = baseRotX * (1f - lift * 0.45f)
+                child.rotationX = if (isPreviewTarget) {
+                    baseRotX * (1f - 0.85f * wNorm)
+                } else {
+                    baseRotX * (1f - lift * 0.45f)
+                }
 
-                val scale = baseDepthScale + waveScaleAdd * (1f - mNorm * 0.65f)
+                val previewScaleBoost = if (isPreviewTarget) 0.08f * wNorm else 0f
+                val scale = baseDepthScale + waveScaleAdd * (1f - mNorm * 0.65f) + previewScaleBoost
                 child.scaleX = scale
                 child.scaleY = scale
 
-                val waveFocusAlpha = 0.26f + 0.74f * gaussian
-                val magnetDimAlpha = 0.14f + 0.16f * gaussian
-                val targetFocusAlpha = waveFocusAlpha * (1f - mNorm) + magnetDimAlpha * mNorm
-                child.alpha = (baseDepthAlpha * (1f - wNorm) + targetFocusAlpha * wNorm).coerceIn(0.13f, 1f)
-                restoreBaseTextColor(child)
-
-                val blurStrength = if (blurAllowed) {
-                    val distFactor = (1f - gaussian * 0.85f).coerceIn(0.15f, 1f)
-                    val proxFactor = ((prox - 0.10f) * 1.45f).coerceIn(0f, 1f)
-                    val rawBlur = (proxFactor * 10f * distFactor) + (mNorm * 8.5f * (0.45f + 0.55f * distFactor))
-                    rawBlur.coerceIn(0f, 16f)
+                if (isPreviewTarget) {
+                    child.alpha = 1f
+                    blendTextColor(child, palette.capturedText, (0.90f * wNorm).coerceIn(0f, 1f))
+                    setRowBlur(child, 0f)
                 } else {
-                    0f
+                    val waveFocusAlpha = if (previewChildIndex != -1) {
+                        0.18f + 0.42f * gaussian
+                    } else {
+                        0.26f + 0.74f * gaussian
+                    }
+                    val magnetDimAlpha = 0.14f + 0.16f * gaussian
+                    val targetFocusAlpha = waveFocusAlpha * (1f - mNorm) + magnetDimAlpha * mNorm
+                    child.alpha = (baseDepthAlpha * (1f - wNorm) + targetFocusAlpha * wNorm).coerceIn(0.13f, 1f)
+                    restoreBaseTextColor(child)
+
+                    val blurStrength = if (blurAllowed) {
+                        val distFactor = (1f - gaussian * 0.85f).coerceIn(0.15f, 1f)
+                        val proxFactor = ((prox - 0.10f) * 1.45f).coerceIn(0f, 1f)
+                        val rawBlur = (proxFactor * 10f * distFactor) + (mNorm * 8.5f * (0.45f + 0.55f * distFactor))
+                        rawBlur.coerceIn(0f, 16f)
+                    } else {
+                        0f
+                    }
+                    setRowBlur(child, blurStrength)
                 }
-                setRowBlur(child, blurStrength)
             }
+        }
+        if (!lockBarUpdated) {
+            hideMagnetLockBar()
+        }
+    }
+
+    private fun updateMagnetLockBar(
+        child: View,
+        textStart: Float,
+        textEnd: Float,
+        suction: Float,
+        rightAligned: Boolean,
+        leftHanded: Boolean
+    ) {
+        if (!::magnetLockBar.isInitialized) return
+        if (magnetLockBar.visibility != View.VISIBLE) {
+            magnetLockBar.visibility = View.VISIBLE
+        }
+        val barW = dp(3).toFloat()
+        val barH = dp(20).toFloat()
+        val gap = dp(10).toFloat()
+        val barX = if (rightAligned || leftHanded) {
+            (listView.left + child.left + textEnd + child.translationX + gap)
+                .coerceIn(dp(8).toFloat(), (listView.width - barW - dp(8)).coerceAtLeast(dp(8).toFloat()))
+        } else {
+            (listView.left + child.left + textStart + child.translationX - gap - barW)
+                .coerceIn(dp(8).toFloat(), (listView.width - barW - dp(8)).coerceAtLeast(dp(8).toFloat()))
+        }
+        val barY = (listView.top + child.top + child.translationY + child.height * 0.5f - barH * 0.5f)
+            .coerceIn(dp(4).toFloat(), (listView.height - barH - dp(4)).coerceAtLeast(dp(4).toFloat()))
+
+        magnetLockBar.translationX = barX
+        magnetLockBar.translationY = barY
+        magnetLockBar.scaleY = 0.55f + 0.45f * suction
+        magnetLockBar.alpha = suction.coerceIn(0f, 1f)
+    }
+
+    private fun hideMagnetLockBar() {
+        if (::magnetLockBar.isInitialized && magnetLockBar.visibility != View.GONE) {
+            magnetLockBar.alpha = 0f
+            magnetLockBar.visibility = View.GONE
         }
     }
 
@@ -1485,6 +1653,10 @@ class MainActivity : AppCompatActivity() {
                     gravity = Gravity.CENTER_HORIZONTAL
                     setPadding(dp(8), dp(3), dp(8), dp(3))
                     setOnClickListener { showNotificationDetailSheet(item.packageName) }
+                    setOnLongClickListener {
+                        openNotificationDirectly(item.packageName, item.contentIntent)
+                        true
+                    }
                 })
             }
             if (visible.size > 2) {
@@ -1520,6 +1692,10 @@ class MainActivity : AppCompatActivity() {
                     letterSpacing = 0.06f
                     setPadding(dp(6), dp(4), dp(6), dp(4))
                     setOnClickListener { showNotificationDetailSheet(pkg) }
+                    setOnLongClickListener {
+                        openNotificationDirectly(pkg, items.firstOrNull()?.contentIntent)
+                        true
+                    }
                 })
                 if (idx < entries.lastIndex) {
                     chipRow.addView(TextView(this).apply {
@@ -1540,6 +1716,24 @@ class MainActivity : AppCompatActivity() {
                 })
             }
             notifContainer.addView(chipRow)
+        }
+    }
+
+    private fun openNotificationDirectly(pkg: String, contentIntent: android.app.PendingIntent?) {
+        if (prefs.hapticFeedback) {
+            notifContainer.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+        try {
+            if (contentIntent != null) {
+                contentIntent.send()
+                return
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            val launch = packageManager.getLaunchIntentForPackage(pkg)
+            if (launch != null) startActivity(launch)
+        } catch (_: Exception) {
         }
     }
 

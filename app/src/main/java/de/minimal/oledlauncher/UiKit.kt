@@ -88,6 +88,12 @@ object UiKit {
         LauncherPrefs.MODE_NIGHT to "Nacht"
     )
 
+    val MAGNET_SENSITIVITY_OPTIONS: List<Pair<Int, String>> = listOf(
+        0 to "Ruhig",
+        1 to "Mittel",
+        2 to "Direkt"
+    )
+
     /**
      * OLED-Lichtstärken-Staffelung:
      * Die große Uhr bleibt immer der hellste Anker (#FFFFFF),

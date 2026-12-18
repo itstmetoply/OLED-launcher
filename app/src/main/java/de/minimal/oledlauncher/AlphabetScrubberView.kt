@@ -31,6 +31,9 @@ class AlphabetScrubberView @JvmOverloads constructor(
     private var currentSubFractionVal: Float = 0f
     private var isScrubbing: Boolean = false
     private var isMagnetActive: Boolean = false
+    private var scrubFrozenForPull: Boolean = false
+    private var prevMoveX: Float = 0f
+    private var prevMoveY: Float = 0f
     private var leftHanded: Boolean = false
     private var curved3d: Boolean = true
 
@@ -54,9 +57,11 @@ class AlphabetScrubberView @JvmOverloads constructor(
     private val baseTextPx = spToPx(11.4f)
     private val maxTextPx = spToPx(25f)
 
-    // Magnet startet bereits vor der Mitte (~33% vom Rand nach innen)
+    // Vertikale Auswahl friert beim Rüberziehen Richtung Magnet früh ein, damit der Daumen-Bogen nichts verstellt
+    private val scrubFreezeFraction = 0.19f
+    private val scrubUnfreezeFraction = 0.13f
     private val magnetEnterFraction = 0.33f
-    private val magnetExitFraction = 0.24f
+    private val magnetExitFraction = 0.23f
 
     var onSectionSelected: ((sectionChar: Char, fingerY: Float) -> Unit)? = null
     var onSectionPositionChanged: ((sectionChar: Char, subFraction: Float, fingerY: Float, isNewSection: Boolean) -> Unit)? = null
@@ -154,6 +159,7 @@ class AlphabetScrubberView @JvmOverloads constructor(
     fun resetGesture() {
         isScrubbing = false
         isMagnetActive = false
+        scrubFrozenForPull = false
         activeIndex = -1
         currentSubFractionVal = 0f
         waveSpring.snapTo(0f)
@@ -291,6 +297,9 @@ class AlphabetScrubberView @JvmOverloads constructor(
 
                 isScrubbing = true
                 isMagnetActive = false
+                scrubFrozenForPull = false
+                prevMoveX = fingerScreenX
+                prevMoveY = event.y
                 parent?.requestDisallowInterceptTouchEvent(true)
                 touchYSpring.snapTo(event.y)
                 touchXSpring.snapTo(fingerScreenX)
@@ -304,22 +313,51 @@ class AlphabetScrubberView @JvmOverloads constructor(
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!isScrubbing) return false
-                touchYSpring.target = event.y
                 touchXSpring.target = fingerScreenX
                 proximitySpring.target = inwardFraction
 
+                val dxRaw = fingerScreenX - prevMoveX
+                val dxInward = if (leftHanded) dxRaw else -dxRaw
+                val dyRaw = event.y - prevMoveY
+                val absDy = abs(dyRaw)
+                val stepDist = abs(dxRaw) + absDy
+                if (stepDist >= UiKit.dpF(context, 1.8f)) {
+                    prevMoveX = fingerScreenX
+                    prevMoveY = event.y
+                }
+
                 if (!isMagnetActive && inwardFraction >= magnetEnterFraction) {
                     isMagnetActive = true
+                    scrubFrozenForPull = true
+                    touchYSpring.snapTo(event.y)
                     magnetSpring.target = 1f
                     onMagnetModeChanged?.invoke(true)
                 } else if (isMagnetActive && inwardFraction <= magnetExitFraction) {
                     isMagnetActive = false
+                    scrubFrozenForPull = inwardFraction > scrubUnfreezeFraction
                     magnetSpring.target = 0f
                     onMagnetModeChanged?.invoke(false)
                 }
 
                 if (!isMagnetActive) {
-                    handleTouchY(event.y)
+                    if (!scrubFrozenForPull) {
+                        val movingInwardHorizontally =
+                            inwardFraction >= 0.11f &&
+                                dxInward > UiKit.dpF(context, 2.2f) &&
+                                dxInward > absDy * 1.12f
+                        if (inwardFraction >= scrubFreezeFraction || movingInwardHorizontally) {
+                            scrubFrozenForPull = true
+                        }
+                    } else if (inwardFraction <= scrubUnfreezeFraction && absDy > UiKit.dpF(context, 2.5f)) {
+                        scrubFrozenForPull = false
+                    }
+
+                    if (!scrubFrozenForPull) {
+                        touchYSpring.target = event.y
+                        handleTouchY(event.y)
+                    }
+                } else {
+                    touchYSpring.target = event.y
                 }
                 startLoop()
                 return true
@@ -329,6 +367,7 @@ class AlphabetScrubberView @JvmOverloads constructor(
                 val shouldLaunch = (event.actionMasked == MotionEvent.ACTION_UP) && isMagnetActive
                 isScrubbing = false
                 isMagnetActive = false
+                scrubFrozenForPull = false
                 activeIndex = -1
                 currentSubFractionVal = 0f
                 waveSpring.target = 0f

@@ -30,7 +30,7 @@ import androidx.core.view.WindowInsetsCompat
 class SettingsActivity : AppCompatActivity() {
 
     private enum class Page(val title: String, val subtitle: String) {
-        HUB("Einstellungen", "OLED LAUNCHER · V5.8"),
+        HUB("Einstellungen", "OLED LAUNCHER · V5.9"),
         AOD("Always-On & Uhr", "UHR · LICHTSTÄRKE · 3D-TROMMEL"),
         DESIGN("Design & Typografie", "FARBEN · SCHRIFT · EFFEKTE"),
         CONTROL("Bedienung & Linkshänder", "EINHAND · MAGNET · GESTEN"),
@@ -76,6 +76,7 @@ class SettingsActivity : AppCompatActivity() {
     private val fontChipViews = mutableListOf<Pair<Int, TextView>>()
     private val clockChipViews = mutableListOf<Pair<Int, TextView>>()
     private val modeChipViews = mutableListOf<Pair<Int, TextView>>()
+    private val magnetChipViews = mutableListOf<Pair<Int, TextView>>()
 
     private val roleLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
@@ -259,6 +260,7 @@ class SettingsActivity : AppCompatActivity() {
         fontChipViews.clear()
         clockChipViews.clear()
         modeChipViews.clear()
+        magnetChipViews.clear()
     }
 
     private fun renderPage(page: Page, animate: Boolean) {
@@ -362,7 +364,8 @@ class SettingsActivity : AppCompatActivity() {
         catCard.addView(createInnerDivider())
 
         val handStr = if (prefs.leftHandedMode) "Linkshänder" else "Rechtshänder"
-        val ctrlSummary = "$handStr · Top 8 ${if (prefs.useDynamicFavorites) "An" else "Aus"} · Gesten & Suche"
+        val sensStr = UiKit.MAGNET_SENSITIVITY_OPTIONS.firstOrNull { it.first == prefs.magnetSensitivity }?.second ?: "Ruhig"
+        val ctrlSummary = "$handStr · Magnet $sensStr · Top 8 ${if (prefs.useDynamicFavorites) "An" else "Aus"}"
         catCard.addView(createCategoryRow(IconType.HAND, "Bedienung & Gesten", ctrlSummary) {
             renderPage(Page.CONTROL, animate = true)
         })
@@ -661,6 +664,38 @@ class SettingsActivity : AppCompatActivity() {
                 prefs.leftHandedMode
             ) { prefs.leftHandedMode = it }
         )
+        handCard.addView(createInnerDivider())
+
+        val sensBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+        sensBox.addView(createRowTitle("Magnet-Sensitivität"))
+        sensBox.addView(createRowSubtitle("Bestimmt, wie ruhig die eingerastete App beim Rüberziehen bleibt (Ruhig = kaum versehentliches Wechseln)."))
+        val sensRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(12), 0, dp(2))
+        }
+        for ((id, label) in UiKit.MAGNET_SENSITIVITY_OPTIONS) {
+            val chip = TextView(this).apply {
+                text = label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = UiKit.monoTypeface(this@SettingsActivity, bold = false)
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(8) }
+                setOnClickListener {
+                    prefs.magnetSensitivity = id
+                    refreshDynamicUi()
+                }
+            }
+            magnetChipViews.add(id to chip)
+            sensRow.addView(chip)
+        }
+        sensBox.addView(sensRow)
+        handCard.addView(sensBox)
         handCard.addView(createInnerDivider())
 
         handCard.addView(
@@ -1136,6 +1171,7 @@ class SettingsActivity : AppCompatActivity() {
         updateChips(fontChipViews, prefs.fontStyle, accent)
         updateChips(clockChipViews, prefs.clockStyle, accent)
         updateChips(modeChipViews, prefs.activeMode, accent)
+        updateChips(magnetChipViews, prefs.magnetSensitivity, accent)
 
         nightHoursSubtitle?.let {
             val startStr = String.format("%02d:00", prefs.nightStartHour)

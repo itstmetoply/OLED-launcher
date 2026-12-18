@@ -60,6 +60,11 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_LEFT_HANDED, false)
         set(value) = prefs.edit().putBoolean(KEY_LEFT_HANDED, value).apply()
 
+    // 0 = Ruhig (Standard), 1 = Mittel, 2 = Direkt
+    var magnetSensitivity: Int
+        get() = prefs.getInt(KEY_MAGNET_SENSITIVITY, 0).coerceIn(0, 2)
+        set(value) = prefs.edit().putInt(KEY_MAGNET_SENSITIVITY, value.coerceIn(0, 2)).apply()
+
     var touchGlowEnabled: Boolean
         get() = prefs.getBoolean(KEY_TOUCH_GLOW, false)
         set(value) = prefs.edit().putBoolean(KEY_TOUCH_GLOW, value).apply()
@@ -379,7 +384,7 @@ class LauncherPrefs(context: Context) {
     // --- JSON-Backup ---
     fun exportToJson(): String {
         val root = JSONObject()
-        root.put("version", 7)
+        root.put("version", 8)
         root.put("showClock", showClock)
         root.put("clockStyle", clockStyle)
         root.put("zenMode", zenMode)
@@ -399,6 +404,7 @@ class LauncherPrefs(context: Context) {
         root.put("ambientDimPercent", ambientDimPercent)
         root.put("centerAlign", centerAlign)
         root.put("leftHandedMode", leftHandedMode)
+        root.put("magnetSensitivity", magnetSensitivity)
         root.put("touchGlowEnabled", touchGlowEnabled)
         root.put("blurEnabled", blurEnabled)
         root.put("hapticFeedback", hapticFeedback)
@@ -472,6 +478,7 @@ class LauncherPrefs(context: Context) {
             if (root.has("ambientDimPercent")) editor.putInt(KEY_AMBIENT_DIM, root.getInt("ambientDimPercent").coerceIn(25, 100))
             if (root.has("centerAlign")) editor.putBoolean(KEY_CENTER_ALIGN, root.getBoolean("centerAlign"))
             if (root.has("leftHandedMode")) editor.putBoolean(KEY_LEFT_HANDED, root.getBoolean("leftHandedMode"))
+            if (root.has("magnetSensitivity")) editor.putInt(KEY_MAGNET_SENSITIVITY, root.getInt("magnetSensitivity").coerceIn(0, 2))
             if (root.has("touchGlowEnabled")) editor.putBoolean(KEY_TOUCH_GLOW, root.getBoolean("touchGlowEnabled"))
             if (root.has("blurEnabled")) editor.putBoolean(KEY_BLUR_ENABLED, root.getBoolean("blurEnabled"))
             if (root.has("hapticFeedback")) editor.putBoolean(KEY_HAPTIC, root.getBoolean("hapticFeedback"))
@@ -609,5 +616,6 @@ class LauncherPrefs(context: Context) {
         private const val KEY_NOTIF_MUTED = "notif_muted_apps"
         private const val KEY_HIDE_NAV_BAR = "hide_nav_bar"
         private const val KEY_NOTIF_DOT_APPS = "notif_dot_on_apps"
+        private const val KEY_MAGNET_SENSITIVITY = "magnet_sensitivity"
     }
 }
