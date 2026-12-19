@@ -30,7 +30,7 @@ import androidx.core.view.WindowInsetsCompat
 class SettingsActivity : AppCompatActivity() {
 
     private enum class Page(val title: String, val subtitle: String) {
-        HUB("Einstellungen", "OLED LAUNCHER · V6.1"),
+        HUB("Einstellungen", "OLED LAUNCHER · V6.2"),
         AOD("Always-On & Uhr", "UHR · LICHTSTÄRKE · 3D-TROMMEL"),
         DESIGN("Design & Typografie", "FARBEN · SCHRIFT · EFFEKTE"),
         CONTROL("Bedienung & Linkshänder", "EINHAND · MAGNET · GESTEN"),
@@ -521,6 +521,15 @@ class SettingsActivity : AppCompatActivity() {
                 "Zeigt Ladestand und hauchdünne Akkulinie unter dem Datum (wird bei laufendem Timer zum Fortschrittsbalken).",
                 prefs.showBattery
             ) { prefs.showBattery = it }
+        )
+        card.addView(createInnerDivider())
+
+        card.addView(
+            createToggleRow(
+                "Pure Always-On automatisch dimmen",
+                "Regelt auf Stufe 2 (1. Uhr-Swipe) die Helligkeit sanft herunter; Doppeltipp hält wach.",
+                prefs.aodAutoDim
+            ) { prefs.aodAutoDim = it }
         )
         card.addView(createInnerDivider())
 
@@ -1579,8 +1588,11 @@ class SettingsActivity : AppCompatActivity() {
             addItem(actionTitle, prefs.accentColor) { onSelected(actionKey) }
         }
         list.addView(createInnerDivider())
+        val dupCounts = apps.groupingBy { it.label.lowercase() }.eachCount()
         for (app in apps) {
-            addItem(app.label, UiKit.TEXT_PRIMARY) { onSelected(app.componentKey) }
+            val isDup = (dupCounts[app.label.lowercase()] ?: 0) > 1
+            val display = if (isDup) "${app.label}  (${app.packageName.substringAfterLast('.')})" else app.label
+            addItem(display, UiKit.TEXT_PRIMARY) { onSelected(app.componentKey) }
         }
 
         scroll.addView(list)
@@ -1662,7 +1674,9 @@ class SettingsActivity : AppCompatActivity() {
         }
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
+        val notifDupCounts = apps.groupingBy { it.label.lowercase() }.eachCount()
         for (app in apps) {
+            val isDupApp = (notifDupCounts[app.label.lowercase()] ?: 0) > 1
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1670,7 +1684,7 @@ class SettingsActivity : AppCompatActivity() {
                 setPadding(dp(10), dp(11), dp(10), dp(11))
             }
             val nameTv = TextView(this).apply {
-                text = app.label
+                text = if (isDupApp) "${app.label} (${app.packageName.substringAfterLast('.')})" else app.label
                 setTextColor(UiKit.TEXT_PRIMARY)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)

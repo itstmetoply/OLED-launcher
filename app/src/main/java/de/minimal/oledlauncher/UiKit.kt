@@ -260,20 +260,33 @@ object UiKit {
      */
     fun enforceBlackSystemBarViews(activity: Activity) {
         val window = activity.window
-        window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
-        window.decorView.setBackgroundColor(Color.BLACK)
+        val decorBg = window.decorView.background
+        if (decorBg !is ColorDrawable || decorBg.color != Color.BLACK) {
+            window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
+            window.decorView.setBackgroundColor(Color.BLACK)
+        }
         @Suppress("DEPRECATION")
-        window.statusBarColor = Color.BLACK
+        if (window.statusBarColor != Color.BLACK) {
+            window.statusBarColor = Color.BLACK
+        }
         @Suppress("DEPRECATION")
-        window.navigationBarColor = Color.BLACK
+        if (window.navigationBarColor != Color.BLACK) {
+            window.navigationBarColor = Color.BLACK
+        }
 
         window.decorView.findViewById<View>(android.R.id.statusBarBackground)?.apply {
-            setBackgroundColor(Color.BLACK)
-            alpha = 1f
+            val bg = background
+            if (bg !is ColorDrawable || bg.color != Color.BLACK) {
+                setBackgroundColor(Color.BLACK)
+            }
+            if (alpha != 1f) alpha = 1f
         }
         window.decorView.findViewById<View>(android.R.id.navigationBarBackground)?.apply {
-            setBackgroundColor(Color.BLACK)
-            alpha = 1f
+            val bg = background
+            if (bg !is ColorDrawable || bg.color != Color.BLACK) {
+                setBackgroundColor(Color.BLACK)
+            }
+            if (alpha != 1f) alpha = 1f
         }
     }
 

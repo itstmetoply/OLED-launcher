@@ -82,7 +82,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var settingsIconView: LineIconView
     private lateinit var letterLoupeView: LetterLoupeView
     private lateinit var launcherLayer: FrameLayout
+    private lateinit var aodTouchLayer: FrameLayout
+    private lateinit var aodWakePill: TextView
     private lateinit var focusDeckView: LinearLayout
+    private lateinit var stageDotsRow: LinearLayout
+    private val stageDotViews = mutableListOf<View>()
     private lateinit var deckTimerDisplay: TextView
     private lateinit var deckTimerControls: LinearLayout
     private lateinit var deckTimerPauseBtn: TextView
@@ -119,14 +123,48 @@ class MainActivity : AppCompatActivity() {
     private var headerTapCount: Int = 0
     private var lastHeaderTapTime: Long = 0L
 
-    // Fokus- & Utility-Deck + 3-Phasen-Header-Swipe
-    private var focusDeckOpen: Boolean = false
+    // 3-Stufen-System: 0 = Normaler Launcher, 1 = Pure Always-On (ohne Icons), 2 = Fokus- & Utility-Deck
+    private var currentStage: Int = 0
+    private var stageProgress: Float = 0f
+    private var stageAnimator: android.animation.ValueAnimator? = null
     private var stayAwakeActive: Boolean = false
-    private var headerSwipeTracking: Boolean = false
-    private var headerSwipeDownX: Float = 0f
-    private var headerSwipeDownY: Float = 0f
-    private var headerSwipeSnapped: Boolean = false
-    private var headerSwipeConsumed: Boolean = false
+    private var stageSwipeTracking: Boolean = false
+    private var stageSwipeDownX: Float = 0f
+    private var stageSwipeDownY: Float = 0f
+    private var stageSwipeDirection: Int = 0 // +1 = nächste Stufe, -1 = vorherige Stufe
+    private var stageSwipeSnapped: Boolean = false
+    private var stageSwipeConsumed: Boolean = false
+    private var lastAodTapTime: Long = 0L
+
+    // Diff-Cache für Insets & Visuals (verhindert HyperOS Insets-/Layout-Freeze-Schleifen!)
+    private var lastAppliedTopSafe: Int = -1
+    private var lastAppliedScrimTopH: Int = -1
+    private var lastAppliedNavBottom: Int = -1
+    private var lastAppliedImeBottom: Int = -1
+    private var lastAppliedHideNav: Boolean? = null
+    private var lastAppliedLeftHanded: Boolean? = null
+    private var lastAppliedNight: Boolean? = null
+    private var lastAppliedEco: Boolean? = null
+
+    private val rehideSystemBarsRunnable = Runnable {
+        if (!isFinishing && !isDestroyed && ::prefs.isInitialized) {
+            UiKit.applyOledSystemBars(this, prefs.hideStatusBar, prefs.hideNavBar, adjustNothing = true)
+        }
+    }
+
+    private val hideStageDotsRunnable = Runnable {
+        if (::stageDotsRow.isInitialized && !isFinishing && !isDestroyed) {
+            stageDotsRow.animate()
+                .alpha(0f)
+                .setDuration(260L)
+                .withEndAction {
+                    if (stageDotsRow.alpha <= 0.02f) {
+                        stageDotsRow.visibility = View.GONE
+                    }
+                }
+                .start()
+        }
+    }
     private var suppressNoteWatcher: Boolean = false
     private var timerLoopRunning: Boolean = false
     private val timerTickRunnable = object : Runnable {
@@ -205,7 +243,18 @@ class MainActivity : AppCompatActivity() {
 
     private val timeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            updateClockAndPalette(shiftPixels = true)
+            val batteryInfo = readBatteryInfo()
+            if (batteryInfo != null) {
+                currentBatteryPct = batteryInfo.first
+                currentBatteryCharging = batteryInfo.second
+            }
+            val nowNight = prefs.isNightEffective()
+            val nowEco = isEffectiveEco()
+            if (nowNight != lastAppliedNight || nowEco != lastAppliedEco) {
+                updateClockAndPalette(shiftPixels = true, forceVisuals = true)
+            } else {
+                updateClockTextOnly(shiftPixels = true)
+            }
         }
     }
 
@@ -232,7 +281,7 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 when {
                     searchContainer.visibility == View.VISIBLE -> closeSearch()
-                    focusDeckOpen -> setFocusDeckOpen(false, animate = true)
+                    currentStage != 0 -> setStage(0, animate = true)
                     isEffectiveZen() && zenDrawerOpen -> closeZenDrawer()
                 }
             }
@@ -246,6 +295,25 @@ class MainActivity : AppCompatActivity() {
         maybeAskDefaultLauncherOnce()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (!::listView.isInitialized) return
+        if (searchContainer.visibility == View.VISIBLE) {
+            closeSearch()
+        }
+        if (currentStage != 0) {
+            setStage(0, animate = false)
+        }
+        scrubberView.resetGesture()
+        swayLoopRunning = false
+        Choreographer.getInstance().removeFrameCallback(swayFrameCallback)
+        scrollSwaySpring.snapTo(0f)
+        listView.requestDisallowInterceptTouchEvent(false)
+        listView.smoothScrollBy(0, 0)
+        applyListTransforms()
+    }
+
     override fun onResume() {
         super.onResume()
         UiKit.applyOledSystemBars(this, prefs.hideStatusBar, prefs.hideNavBar, adjustNothing = true)
@@ -257,11 +325,21 @@ class MainActivity : AppCompatActivity() {
         activeProximity = 0f
         activeMagnetLocked = false
         lastScrubbedAdapterPos = -1
+        swayLoopRunning = false
+        Choreographer.getInstance().removeFrameCallback(swayFrameCallback)
+        scrollSwaySpring.snapTo(0f)
+        lastScrollFirstPos = -1
+        stageAnimator?.cancel()
+        stageSwipeTracking = false
+        stageSwipeConsumed = false
+        stageSwipeSnapped = false
         rowSuctionMap.clear()
         clearAllRowBlurs()
         setClockDepthBlur(0f)
         MotionKit.clearBlur(mainColumn)
         scrubberView.resetGesture()
+        listView.requestDisallowInterceptTouchEvent(false)
+        listView.smoothScrollBy(0, 0)
         letterLoupeView.alpha = 0f
         letterLoupeView.visibility = View.GONE
         syncImeAndScrubberVisibility()
@@ -269,7 +347,9 @@ class MainActivity : AppCompatActivity() {
         OledNotificationService.addListener(notifListener)
         OledNotificationService.forceRefresh(this)
         scrubberView.setDeadzoneDp(prefs.swipeDeadzoneDp)
-        updateClockAndPalette(shiftPixels = false)
+        updateClockAndPalette(shiftPixels = false, forceVisuals = true)
+        applyStageVisuals(currentStage.toFloat())
+        applyAodScreenBrightness()
         updateNotificationSummary()
         syncDeckNoteFromPrefs()
         updateTimerUi(fromTick = false)
@@ -297,7 +377,20 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         OledNotificationService.removeListener(notifListener)
+        swayLoopRunning = false
+        Choreographer.getInstance().removeFrameCallback(swayFrameCallback)
+        scrollSwaySpring.snapTo(0f)
+        stageAnimator?.cancel()
+        stageSwipeTracking = false
+        stageSwipeConsumed = false
+        stageSwipeSnapped = false
+        mainHandler.removeCallbacks(rehideSystemBarsRunnable)
+        mainHandler.removeCallbacks(hideStageDotsRunnable)
         if (::scrubberView.isInitialized) scrubberView.resetGesture()
+        if (::listView.isInitialized) {
+            listView.requestDisallowInterceptTouchEvent(false)
+            listView.smoothScrollBy(0, 0)
+        }
         if (::letterLoupeView.isInitialized) {
             letterLoupeView.alpha = 0f
             letterLoupeView.visibility = View.GONE
@@ -313,13 +406,17 @@ class MainActivity : AppCompatActivity() {
         timerLoopRunning = false
         mainHandler.removeCallbacks(timerTickRunnable)
         setStayAwake(false)
+        restoreDefaultScreenBrightness()
     }
 
     override fun onDestroy() {
         super.onDestroy()
         swayLoopRunning = false
         timerLoopRunning = false
+        stageAnimator?.cancel()
         mainHandler.removeCallbacks(timerTickRunnable)
+        mainHandler.removeCallbacks(rehideSystemBarsRunnable)
+        mainHandler.removeCallbacks(hideStageDotsRunnable)
         Choreographer.getInstance().removeFrameCallback(swayFrameCallback)
         try { unregisterReceiver(timeReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(packageReceiver) } catch (_: Exception) {}
@@ -352,7 +449,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun updateClockAndPalette(shiftPixels: Boolean) {
+    private fun updateClockAndPalette(shiftPixels: Boolean, forceVisuals: Boolean = true) {
         val batteryInfo = readBatteryInfo()
         if (batteryInfo != null) {
             currentBatteryPct = batteryInfo.first
@@ -361,13 +458,32 @@ class MainActivity : AppCompatActivity() {
 
         val isNight = prefs.isNightEffective()
         val isEco = isEffectiveEco()
-        palette = UiKit.resolvePalette(prefs, isNight, isEco)
+        val stateChanged = (isNight != lastAppliedNight) || (isEco != lastAppliedEco)
+        if (forceVisuals || stateChanged) {
+            lastAppliedNight = isNight
+            lastAppliedEco = isEco
+            palette = UiKit.resolvePalette(prefs, isNight, isEco)
+            applyVisualPreferences(isNight, isEco)
+        }
 
-        applyVisualPreferences(isNight, isEco)
+        updateClockTextOnly(shiftPixels)
+        updateNotificationSummary()
+    }
+
+    /**
+     * Ultra-leichtes Uhr-/Akku-/Timer-Update für den Sekunden- und Minutentakt:
+     * Kein setPadding(), kein notifyDataSetChanged() -> App-Liste und Scrollen bleiben 100% flüssig!
+     */
+    private fun updateClockTextOnly(shiftPixels: Boolean) {
+        if (!::timeTextView.isInitialized || !::metaTextView.isInitialized) return
+        val isNight = prefs.isNightEffective()
+        val isEco = isEffectiveEco()
 
         val now = Date()
         val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(now)
-        timeTextView.text = timeStr
+        if (timeTextView.text?.toString() != timeStr) {
+            timeTextView.text = timeStr
+        }
         dotClockView.setTime(timeStr)
         stackedClockView.setTime(timeStr)
 
@@ -378,7 +494,7 @@ class MainActivity : AppCompatActivity() {
         val datePart = "$dayName $dayNum $monthName"
 
         val parts = mutableListOf(datePart)
-        if (prefs.showBattery && batteryInfo != null) {
+        if (prefs.showBattery) {
             batteryBarView.updateBattery(currentBatteryPct, currentBatteryCharging)
             parts.add(if (currentBatteryCharging) "⚡$currentBatteryPct%" else "$currentBatteryPct%")
         }
@@ -391,25 +507,29 @@ class MainActivity : AppCompatActivity() {
             prefs.isFocusEffective() -> parts.add("FOKUS")
             isNight -> parts.add("NACHT")
         }
-        metaTextView.text = parts.joinToString("  ·  ")
+        val nextMeta = parts.joinToString("  ·  ")
+        if (metaTextView.text?.toString() != nextMeta) {
+            metaTextView.text = nextMeta
+        }
 
         // Akku-Schutz für Wachhalten: unter 15% ohne Ladekabel automatisch aus
         if (stayAwakeActive && currentBatteryPct <= 15 && !currentBatteryCharging) {
             setStayAwake(false)
         }
 
-        val deckClockOffsetY = if (focusDeckOpen) dp(10).toFloat() else 0f
+        val baseOffsetY = computeClockStageOffsetY(stageProgress)
         if (shiftPixels && prefs.pixelShiftEnabled) {
             pixelShiftStep = (pixelShiftStep + 1) % 8
             val angle = pixelShiftStep * (PI / 4.0)
-            val radius = UiKit.dpF(this, 2.2f)
+            // Im Pure Always-On (Stufe 1) etwas größerer Einbrennschutz-Radius (5dp statt 2.2dp)
+            val radiusDp = if (currentStage == 1) 5.0f else 2.2f
+            val radius = UiKit.dpF(this, radiusDp)
             clockContainer.translationX = (cos(angle) * radius).toFloat()
-            clockContainer.translationY = deckClockOffsetY + (sin(angle) * radius).toFloat()
+            clockContainer.translationY = baseOffsetY + (sin(angle) * radius).toFloat()
         } else if (!prefs.pixelShiftEnabled) {
             clockContainer.translationX = 0f
-            clockContainer.translationY = deckClockOffsetY
+            clockContainer.translationY = baseOffsetY
         }
-        updateNotificationSummary()
     }
 
     private fun applyVisualPreferences(isNight: Boolean, isEco: Boolean) {
@@ -439,9 +559,13 @@ class MainActivity : AppCompatActivity() {
 
         val sidePadLeft = if (leftHanded) dp(42) else 0
         val sidePadRight = if (leftHanded) 0 else dp(42)
-        listView.setPadding(sidePadLeft, dp(14), sidePadRight, listView.paddingBottom)
+        if (listView.paddingLeft != sidePadLeft || listView.paddingRight != sidePadRight) {
+            listView.setPadding(sidePadLeft, dp(14), sidePadRight, listView.paddingBottom)
+        }
         val scrubBottom = if (prefs.hideNavBar) dp(68) else lastNavBarBottomPx + dp(84)
-        scrubberView.setPadding(0, dp(10), 0, scrubBottom)
+        if (scrubberView.paddingBottom != scrubBottom) {
+            scrubberView.setPadding(0, dp(10), 0, scrubBottom)
+        }
 
         touchGlowView.setAccentColor(palette.accent)
         if (!prefs.touchGlowEnabled || isEco) touchGlowView.clear()
@@ -546,6 +670,7 @@ class MainActivity : AppCompatActivity() {
             override fun onDown(e: MotionEvent): Boolean = true
 
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (currentStage == 1) return true // Pure Always-On bleibt ruhig
                 if (isEffectiveZen() && zenDrawerOpen) {
                     closeZenDrawer()
                 } else {
@@ -555,6 +680,18 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (currentStage == 1) {
+                    setStayAwake(!stayAwakeActive)
+                    if (prefs.hapticFeedback) {
+                        clockContainer.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                    Toast.makeText(
+                        this@MainActivity,
+                        if (stayAwakeActive) "Always-On bleibt wach" else "Automatisches Abschalten aktiv",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return true
+                }
                 val actionKey = prefs.clockDoubleTapAction
                 if (!actionKey.isNullOrBlank()) {
                     executeConfiguredAction(actionKey)
@@ -564,6 +701,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onLongPress(e: MotionEvent) {
+                if (currentStage == 1) return // Keine Einstellungen im Pure Always-On
                 if (prefs.hapticFeedback) {
                     clockContainer.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 }
@@ -597,8 +735,11 @@ class MainActivity : AppCompatActivity() {
             LauncherPrefs.ACTION_SEARCH -> {
                 if (searchContainer.visibility == View.VISIBLE) closeSearch() else openSearch()
             }
+            LauncherPrefs.ACTION_PURE_AOD -> {
+                setStage(if (currentStage == 1) 0 else 1, animate = true)
+            }
             LauncherPrefs.ACTION_FOCUS_DECK -> {
-                setFocusDeckOpen(!focusDeckOpen, animate = true)
+                setStage(if (currentStage == 2) 0 else 2, animate = true)
             }
             else -> {
                 val target = allAppsIncludingHidden.firstOrNull { it.componentKey == actionKey }
@@ -612,19 +753,25 @@ class MainActivity : AppCompatActivity() {
     private fun buildUi(): View {
         val root = FrameLayout(this).apply {
             setBackgroundColor(UiKit.BG_OLED)
+            clipChildren = false
         }
 
         mainColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(UiKit.BG_OLED)
+            clipChildren = false
+            clipToPadding = false
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
 
-        // Großer, zentrierter Always-On Header
+        // Großer, zentrierter Always-On Header (clipChildren=false damit die Uhr auf Stufe 1 frei in die Mitte gleitet)
         topFrame = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+            elevation = dp(4).toFloat()
             setPadding(dp(16), dp(14), dp(14), dp(8))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -844,7 +991,10 @@ class MainActivity : AppCompatActivity() {
             )
             this.adapter = this@MainActivity.adapter
 
-            setOnTouchListener { _, event ->
+            setOnTouchListener { v, event ->
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+                }
                 gestureDetector.onTouchEvent(event)
                 false
             }
@@ -1032,8 +1182,10 @@ class MainActivity : AppCompatActivity() {
         launcherLayer.addView(scrubberView)
         launcherLayer.addView(letterLoupeView)
 
+        aodTouchLayer = buildAodTouchLayer()
         focusDeckView = buildFocusDeckView()
         contentArea.addView(launcherLayer)
+        contentArea.addView(aodTouchLayer)
         contentArea.addView(focusDeckView)
 
         mainColumn.addView(topFrame)
@@ -1067,10 +1219,13 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
+        stageDotsRow = buildStageDotsIndicator()
+
         root.addView(mainColumn)
         root.addView(touchGlowView)
         root.addView(topStatusScrim)
         root.addView(bottomNavScrim)
+        root.addView(stageDotsRow)
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
@@ -1081,41 +1236,91 @@ class MainActivity : AppCompatActivity() {
 
             val topSafe = maxOf(bars.top, cutout.top)
             val scrimTopH = maxOf(topSafe, statusBarIgnoring.top)
-            topFrame.setPadding(dp(16), topSafe + dp(6), dp(14), dp(8))
-            (topStatusScrim.layoutParams as FrameLayout.LayoutParams).height = scrimTopH
-            topStatusScrim.requestLayout()
-
             val effectiveNavBottom = if (prefs.hideNavBar) 0 else maxOf(bars.bottom, navBarIgnoring.bottom)
-            lastNavBarBottomPx = effectiveNavBottom
-            (bottomNavScrim.layoutParams as FrameLayout.LayoutParams).height =
-                if (ime.bottom > 0 || prefs.hideNavBar) 0 else effectiveNavBottom
-            bottomNavScrim.requestLayout()
+            val imeBottom = ime.bottom
+            val hideNavNow = prefs.hideNavBar
+            val leftHandNow = prefs.leftHandedMode
+            val newImeOpen = insets.isVisible(WindowInsetsCompat.Type.ime()) || imeBottom > 0
 
-            isImeOpen = insets.isVisible(WindowInsetsCompat.Type.ime()) || ime.bottom > 0
-            val bottomSafe = maxOf(effectiveNavBottom, ime.bottom)
-            val sidePadLeft = if (prefs.leftHandedMode) dp(42) else 0
-            val sidePadRight = if (prefs.leftHandedMode) 0 else dp(42)
-            listView.setPadding(sidePadLeft, dp(14), sidePadRight, bottomSafe + dp(52))
-            if (::focusDeckView.isInitialized) {
-                focusDeckView.setPadding(dp(18), dp(6), dp(18), bottomSafe + dp(18))
+            val geometryChanged =
+                topSafe != lastAppliedTopSafe ||
+                    scrimTopH != lastAppliedScrimTopH ||
+                    effectiveNavBottom != lastAppliedNavBottom ||
+                    imeBottom != lastAppliedImeBottom ||
+                    hideNavNow != lastAppliedHideNav ||
+                    leftHandNow != lastAppliedLeftHanded
+
+            isImeOpen = newImeOpen
+            lastNavBarBottomPx = effectiveNavBottom
+
+            if (geometryChanged) {
+                lastAppliedTopSafe = topSafe
+                lastAppliedScrimTopH = scrimTopH
+                lastAppliedNavBottom = effectiveNavBottom
+                lastAppliedImeBottom = imeBottom
+                lastAppliedHideNav = hideNavNow
+                lastAppliedLeftHanded = leftHandNow
+
+                topFrame.setPadding(dp(16), topSafe + dp(6), dp(14), dp(8))
+
+                val topScrimLp = topStatusScrim.layoutParams as FrameLayout.LayoutParams
+                if (topScrimLp.height != scrimTopH) {
+                    topScrimLp.height = scrimTopH
+                    topStatusScrim.layoutParams = topScrimLp
+                }
+
+                val dotsLp = stageDotsRow.layoutParams as FrameLayout.LayoutParams
+                val targetDotsTop = topSafe + dp(4)
+                if (dotsLp.topMargin != targetDotsTop) {
+                    dotsLp.topMargin = targetDotsTop
+                    stageDotsRow.layoutParams = dotsLp
+                }
+
+                val targetBottomScrimH = if (imeBottom > 0 || hideNavNow) 0 else effectiveNavBottom
+                val botScrimLp = bottomNavScrim.layoutParams as FrameLayout.LayoutParams
+                if (botScrimLp.height != targetBottomScrimH) {
+                    botScrimLp.height = targetBottomScrimH
+                    bottomNavScrim.layoutParams = botScrimLp
+                }
+
+                val bottomSafe = maxOf(effectiveNavBottom, imeBottom)
+                val sidePadLeft = if (leftHandNow) dp(42) else 0
+                val sidePadRight = if (leftHandNow) 0 else dp(42)
+                listView.setPadding(sidePadLeft, dp(14), sidePadRight, bottomSafe + dp(52))
+                if (::focusDeckView.isInitialized) {
+                    focusDeckView.setPadding(dp(18), dp(6), dp(18), bottomSafe + dp(18))
+                }
+                if (::aodTouchLayer.isInitialized) {
+                    aodTouchLayer.setPadding(dp(24), dp(12), dp(24), bottomSafe + dp(24))
+                }
+
+                val scrubBottom = if (hideNavNow) dp(68) else effectiveNavBottom + dp(84)
+                scrubberView.setPadding(0, dp(10), 0, scrubBottom)
+
+                val targetBottomFadeH = effectiveNavBottom + dp(56)
+                val botFadeLp = bottomFade.layoutParams as FrameLayout.LayoutParams
+                if (botFadeLp.height != targetBottomFadeH) {
+                    botFadeLp.height = targetBottomFadeH
+                    bottomFade.layoutParams = botFadeLp
+                }
+
+                listView.post { applyListTransforms() }
             }
 
-            val scrubBottom = if (prefs.hideNavBar) dp(68) else effectiveNavBottom + dp(84)
-            scrubberView.setPadding(0, dp(10), 0, scrubBottom)
-            scrubberView.visibility = if (isImeOpen || currentQuery.isNotBlank()) View.GONE else View.VISIBLE
+            val desiredScrubVis = if (isImeOpen || currentQuery.isNotBlank()) View.GONE else View.VISIBLE
+            if (scrubberView.visibility != desiredScrubVis) {
+                scrubberView.visibility = desiredScrubVis
+            }
 
-            (bottomFade.layoutParams as FrameLayout.LayoutParams).height = effectiveNavBottom + dp(56)
-            bottomFade.requestLayout()
-
-            // HyperOS-Schutz: Status- & Nav-Bar-Hintergrund bei jedem Insets-Event (besonders Tastatur!) hart auf #000000 halten
+            // HyperOS-Schutz OHNE synchronen Relayout-Loop: leichtes Schwarz-Prüfen + entprelltes Ausblenden
             UiKit.enforceBlackSystemBarViews(this)
-            val needRehideStatus = prefs.hideStatusBar && (insets.isVisible(WindowInsetsCompat.Type.statusBars()) || isImeOpen)
+            val needRehideStatus = prefs.hideStatusBar && insets.isVisible(WindowInsetsCompat.Type.statusBars())
             val needRehideNav = prefs.hideNavBar && !isImeOpen && insets.isVisible(WindowInsetsCompat.Type.navigationBars())
             if (needRehideStatus || needRehideNav) {
-                UiKit.applyOledSystemBars(this, prefs.hideStatusBar, prefs.hideNavBar, adjustNothing = true)
+                mainHandler.removeCallbacks(rehideSystemBarsRunnable)
+                mainHandler.postDelayed(rehideSystemBarsRunnable, 110L)
             }
 
-            listView.post { applyListTransforms() }
             insets
         }
 
@@ -2554,148 +2759,374 @@ class MainActivity : AppCompatActivity() {
     }
 
     // -----------------------------------------------------------------------
-    // 3-PHASEN HEADER-SWIPE & FOKUS- / UTILITY-DECK (KEIN FAKE-AOD)
+    // 3-STUFEN-SWIPE: 0 = LAUNCHER  <->  1 = PURE ALWAYS-ON  <->  2 = FOKUS-DECK
     // -----------------------------------------------------------------------
+    private fun buildStageDotsIndicator(): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            alpha = 0f
+            elevation = dp(14).toFloat()
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                topMargin = dp(30)
+            }
+        }
+        stageDotViews.clear()
+        for (i in 0 until 3) {
+            val dot = View(this).apply {
+                background = UiKit.circleDrawable(this@MainActivity, UiKit.TEXT_MUTED)
+                layoutParams = LinearLayout.LayoutParams(dp(5), dp(5)).apply {
+                    marginStart = dp(4)
+                    marginEnd = dp(4)
+                }
+            }
+            stageDotViews.add(dot)
+            row.addView(dot)
+        }
+        return row
+    }
+
+    private fun showStageDotsTemporarily(progress: Float, autoHide: Boolean) {
+        if (!::stageDotsRow.isInitialized) return
+        mainHandler.removeCallbacks(hideStageDotsRunnable)
+        stageDotsRow.animate().cancel()
+        if (stageDotsRow.visibility != View.VISIBLE) {
+            stageDotsRow.visibility = View.VISIBLE
+        }
+        stageDotsRow.alpha = 0.88f
+
+        val activeIdx = kotlin.math.round(progress).toInt().coerceIn(0, 2)
+        for (i in stageDotViews.indices) {
+            val dot = stageDotViews[i]
+            val active = (i == activeIdx)
+            dot.background = UiKit.circleDrawable(
+                this,
+                if (active) palette.accent else Color.parseColor("#333333")
+            )
+            val s = if (active) 1.25f else 0.85f
+            dot.scaleX = s
+            dot.scaleY = s
+        }
+
+        if (autoHide) {
+            mainHandler.postDelayed(hideStageDotsRunnable, 1100L)
+        }
+    }
+
+    private fun buildAodTouchLayer(): FrameLayout {
+        val layer = FrameLayout(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            visibility = View.GONE
+            alpha = 0f
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setOnTouchListener { _, ev ->
+                handleStageSwipeTouch(ev, fromHeader = false)
+            }
+        }
+
+        // Ultradiskreter Status-Hinweis nur wenn Display aktiv wachgehalten wird (sonst 100% #000000)
+        aodWakePill = TextView(this).apply {
+            text = "●  WACH"
+            setTextColor(UiKit.TEXT_MUTED)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
+            letterSpacing = 0.14f
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            )
+        }
+        layer.addView(aodWakePill)
+        return layer
+    }
+
     private fun handleClockHeaderTouch(ev: MotionEvent): Boolean {
+        return handleStageSwipeTouch(ev, fromHeader = true)
+    }
+
+    /**
+     * Einheitlicher 3-Phasen-Swipe für alle 3 Stufen:
+     *  - Auf Stufe 0 (Launcher): Wisch nach links (oder schräg runter) über die Uhr -> Stufe 1 (Pure Always-On)
+     *  - Auf Stufe 1 (Pure Always-On): Wisch ÜBERALL nach links -> Stufe 2 (Fokus-Deck), nach rechts -> Stufe 0;
+     *    Doppeltipp auf freie Fläche -> Display wachhalten an/aus
+     *  - Auf Stufe 2 (Fokus-Deck): Wisch nach rechts über die Uhr/Deck-Kopfzeile -> Stufe 1 (Pure Always-On)
+     */
+    private fun handleStageSwipeTouch(ev: MotionEvent, fromHeader: Boolean): Boolean {
         val deadzonePx = UiKit.dpF(this, prefs.swipeDeadzoneDp.toFloat())
-        val snapPx = UiKit.dpF(this, 112f).coerceAtLeast(deadzonePx + UiKit.dpF(this, 48f))
+        val snapPx = UiKit.dpF(this, 110f).coerceAtLeast(deadzonePx + UiKit.dpF(this, 48f))
 
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                val now = android.os.SystemClock.uptimeMillis()
-                headerTapCount = if (now - lastHeaderTapTime <= 550L) headerTapCount + 1 else 1
-                lastHeaderTapTime = now
-                if (headerTapCount >= 3) {
-                    headerTapCount = 0
-                    headerSwipeTracking = false
-                    if (prefs.hapticFeedback) {
-                        clockContainer.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                if (fromHeader && currentStage != 1) {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    headerTapCount = if (now - lastHeaderTapTime <= 550L) headerTapCount + 1 else 1
+                    lastHeaderTapTime = now
+                    if (headerTapCount >= 3) {
+                        headerTapCount = 0
+                        stageSwipeTracking = false
+                        if (prefs.hapticFeedback) {
+                            clockContainer.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                        openSettings()
+                        return true
                     }
-                    openSettings()
-                    return true
                 }
-                headerSwipeTracking = true
-                headerSwipeDownX = ev.rawX
-                headerSwipeDownY = ev.rawY
-                headerSwipeSnapped = false
-                headerSwipeConsumed = false
-                clockGestureDetector.onTouchEvent(ev)
+                stageAnimator?.cancel()
+                stageSwipeTracking = true
+                stageSwipeDownX = ev.rawX
+                stageSwipeDownY = ev.rawY
+                stageSwipeDirection = 0
+                stageSwipeSnapped = false
+                stageSwipeConsumed = false
+                if (fromHeader) clockGestureDetector.onTouchEvent(ev)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                if (!headerSwipeTracking) {
-                    clockGestureDetector.onTouchEvent(ev)
+                if (!stageSwipeTracking) {
+                    if (fromHeader) clockGestureDetector.onTouchEvent(ev)
                     return true
                 }
-                val dx = ev.rawX - headerSwipeDownX
-                val dy = ev.rawY - headerSwipeDownY
-                // Wisch nach links (oder von oben rechts nach innen/unten) öffnet das Deck; Wisch nach rechts/oben schließt es
-                val rawIntentPx = if (!focusDeckOpen) {
-                    maxOf(-dx, dy * 0.85f).coerceAtLeast(0f)
+                val dx = ev.rawX - stageSwipeDownX
+                val dy = ev.rawY - stageSwipeDownY
+
+                // Richtung bestimmen: nach links (-dx) = nächste Stufe (+1), nach rechts (+dx) = zurück (-1)
+                val nextIntentPx = if (currentStage < 2) {
+                    if (fromHeader && currentStage == 0) {
+                        maxOf(-dx, dy * 0.78f).coerceAtLeast(0f)
+                    } else {
+                        (-dx).coerceAtLeast(0f)
+                    }
                 } else {
-                    maxOf(dx, -dy * 0.85f).coerceAtLeast(0f)
+                    0f
+                }
+
+                val prevIntentPx = if (currentStage > 0) {
+                    if (fromHeader && currentStage == 2) {
+                        maxOf(dx, -dy * 0.78f).coerceAtLeast(0f)
+                    } else {
+                        dx.coerceAtLeast(0f)
+                    }
+                } else {
+                    0f
+                }
+
+                val dir: Int
+                val rawDist: Float
+                if (nextIntentPx >= prevIntentPx && nextIntentPx > 0f) {
+                    dir = 1
+                    rawDist = nextIntentPx
+                } else if (prevIntentPx > 0f) {
+                    dir = -1
+                    rawDist = prevIntentPx
+                } else {
+                    dir = 0
+                    rawDist = 0f
                 }
 
                 val curve = MotionKit.evaluateThreePhaseCurve(
-                    rawDistancePx = rawIntentPx,
+                    rawDistancePx = rawDist,
                     deadzonePx = deadzonePx,
                     snapDistancePx = snapPx
                 )
 
-                if (curve.phase > 0) {
-                    headerSwipeConsumed = true
+                if (dir != 0 && curve.phase > 0) {
+                    stageSwipeConsumed = true
+                    stageSwipeDirection = dir
                     headerTapCount = 0
-                    val previewOpenFraction = if (!focusDeckOpen) {
-                        curve.dampedProgress
-                    } else {
-                        1f - curve.dampedProgress
-                    }
-                    applyFocusDeckTransition(previewOpenFraction)
 
-                    if (curve.snapped && !headerSwipeSnapped) {
-                        headerSwipeSnapped = true
+                    val targetStageProgress = (currentStage + dir * curve.dampedProgress).coerceIn(0f, 2f)
+                    applyStageVisuals(targetStageProgress)
+                    showStageDotsTemporarily(targetStageProgress, autoHide = false)
+
+                    if (curve.snapped && !stageSwipeSnapped) {
+                        stageSwipeSnapped = true
                         if (prefs.hapticFeedback) {
                             clockContainer.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         }
-                    } else if (!curve.snapped && headerSwipeSnapped && rawIntentPx < snapPx - dp(18)) {
-                        headerSwipeSnapped = false
+                    } else if (!curve.snapped && stageSwipeSnapped && rawDist < snapPx - dp(18)) {
+                        stageSwipeSnapped = false
                     }
                     return true
                 }
-                clockGestureDetector.onTouchEvent(ev)
+                if (fromHeader) clockGestureDetector.onTouchEvent(ev)
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                val wasConsumed = headerSwipeConsumed
-                val shouldToggle = (ev.actionMasked == MotionEvent.ACTION_UP) && headerSwipeSnapped
-                headerSwipeTracking = false
-                headerSwipeConsumed = false
-                headerSwipeSnapped = false
+                val wasConsumed = stageSwipeConsumed
+                val shouldStep = (ev.actionMasked == MotionEvent.ACTION_UP) && stageSwipeSnapped && stageSwipeDirection != 0
+                val stepDir = stageSwipeDirection
+                stageSwipeTracking = false
+                stageSwipeConsumed = false
+                stageSwipeSnapped = false
+                stageSwipeDirection = 0
 
                 if (wasConsumed) {
-                    val targetOpen = if (shouldToggle) !focusDeckOpen else focusDeckOpen
-                    setFocusDeckOpen(targetOpen, animate = true)
+                    val targetStage = if (shouldStep) {
+                        (currentStage + stepDir).coerceIn(0, 2)
+                    } else {
+                        currentStage
+                    }
+                    setStage(targetStage, animate = true)
                     return true
                 }
-                clockGestureDetector.onTouchEvent(ev)
+
+                // Auf Stufe 1 (Pure Always-On): Doppeltipp auf die freie Fläche schaltet Wachhalten an/aus
+                if (!fromHeader && currentStage == 1 && ev.actionMasked == MotionEvent.ACTION_UP) {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (now - lastAodTapTime <= 380L) {
+                        lastAodTapTime = 0L
+                        setStayAwake(!stayAwakeActive)
+                        if (prefs.hapticFeedback) {
+                            clockContainer.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                        Toast.makeText(
+                            this,
+                            if (stayAwakeActive) "Always-On bleibt wach" else "Automatisches Abschalten aktiv",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        lastAodTapTime = now
+                    }
+                    return true
+                }
+
+                if (fromHeader) clockGestureDetector.onTouchEvent(ev)
                 return true
             }
         }
-        clockGestureDetector.onTouchEvent(ev)
+        if (fromHeader) clockGestureDetector.onTouchEvent(ev)
         return true
     }
 
-    private fun applyFocusDeckTransition(openFraction: Float) {
-        val f = openFraction.coerceIn(0f, 1f)
-        // Uhr bleibt kompakt OBEN verankert (nur minimal abgesenkt & sanft skaliert – kein Fake-AOD in der Mitte)
-        val clockShiftY = dp(10).toFloat() * f
-        val clockScale = 1f - 0.06f * f
+    private fun computeClockStageOffsetY(p: Float): Float {
+        val clamped = p.coerceIn(0f, 2f)
+        val totalH = if (::mainColumn.isInitialized && mainColumn.height > 0) mainColumn.height else resources.displayMetrics.heightPixels
+        val headerH = if (::topFrame.isInitialized && topFrame.height > 0) topFrame.height else dp(200)
+        val aodCenterShift = ((totalH - headerH) * 0.34f).coerceIn(dp(105).toFloat(), dp(230).toFloat())
+        val deckShift = dp(8).toFloat()
+        return if (clamped <= 1f) {
+            aodCenterShift * clamped
+        } else {
+            val t = clamped - 1f
+            aodCenterShift * (1f - t) + deckShift * t
+        }
+    }
+
+    private fun applyStageVisuals(progress: Float) {
+        val p = progress.coerceIn(0f, 2f)
+        stageProgress = p
+
+        // 1) Uhr-Position & Skalierung über alle 3 Stufen:
+        //    0 = kompakt oben (1.00x), 1 = ruhig Richtung Mitte (1.07x), 2 = kompakt oben (0.94x)
+        val clockShiftY = computeClockStageOffsetY(p)
+        val clockScale = if (p <= 1f) {
+            1f + 0.07f * p
+        } else {
+            val t = p - 1f
+            1.07f * (1f - t) + 0.94f * t
+        }
         clockContainer.translationY = clockShiftY
         clockContainer.scaleX = clockScale
         clockContainer.scaleY = clockScale
 
-        launcherLayer.visibility = if (f < 0.99f) View.VISIBLE else View.GONE
-        launcherLayer.alpha = (1f - f * 1.15f).coerceIn(0f, 1f)
-        launcherLayer.translationX = -dp(26).toFloat() * f
+        // 2) Header-Icons (Suche & Einstellungen): NUR auf Stufe 0 sichtbar – im Pure Always-On komplett weg!
+        val iconsAlpha = (1f - p * 1.6f).coerceIn(0f, 1f)
+        iconsCol.alpha = iconsAlpha
+        iconsCol.visibility = if (iconsAlpha > 0.02f) View.VISIBLE else View.GONE
 
-        focusDeckView.visibility = if (f > 0.01f) View.VISIBLE else View.GONE
-        focusDeckView.alpha = ((f - 0.08f) / 0.92f).coerceIn(0f, 1f)
-        focusDeckView.translationX = dp(28).toFloat() * (1f - f)
+        // 3) Stufe 0: Normaler Launcher (App-Liste + A-Z-Rad)
+        val launcherAlpha = (1f - p * 1.25f).coerceIn(0f, 1f)
+        launcherLayer.alpha = launcherAlpha
+        launcherLayer.translationX = -dp(26).toFloat() * p.coerceAtMost(1f)
+        launcherLayer.visibility = if (launcherAlpha > 0.02f) View.VISIBLE else View.GONE
+
+        // 4) Stufe 1: Pure Always-On Fullscreen-Touch-Ebene
+        val aodVisible = p > 0.55f && p < 1.45f
+        aodTouchLayer.visibility = if (aodVisible) View.VISIBLE else View.GONE
+        aodTouchLayer.alpha = if (aodVisible) (1f - abs(p - 1f) * 2f).coerceIn(0f, 1f) else 0f
+
+        // 5) Stufe 2: Fokus- & Utility-Deck
+        val deckT = (p - 1f).coerceIn(0f, 1f)
+        val deckAlpha = ((deckT - 0.12f) / 0.88f).coerceIn(0f, 1f)
+        focusDeckView.alpha = deckAlpha
+        focusDeckView.translationX = dp(28).toFloat() * (1f - deckT)
+        focusDeckView.visibility = if (deckAlpha > 0.02f) View.VISIBLE else View.GONE
     }
 
-    private fun setFocusDeckOpen(open: Boolean, animate: Boolean) {
-        if (open && searchContainer.visibility == View.VISIBLE) {
+    private fun setStage(targetStage: Int, animate: Boolean) {
+        val clamped = targetStage.coerceIn(0, 2)
+        if (clamped != 0 && searchContainer.visibility == View.VISIBLE) {
             closeSearch()
         }
-        if (!open && ::deckNoteInput.isInitialized && deckNoteInput.hasFocus()) {
+        if (clamped != 2 && ::deckNoteInput.isInitialized && deckNoteInput.hasFocus()) {
             deckNoteInput.clearFocus()
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             imm?.hideSoftInputFromWindow(deckNoteInput.windowToken, 0)
         }
-        focusDeckOpen = open
-        if (!open) {
+
+        val prevStage = currentStage
+        currentStage = clamped
+
+        if (clamped == 0) {
             setStayAwake(false)
-        } else {
+        } else if (clamped == 2) {
             refreshFocusDeckApps()
             syncDeckNoteFromPrefs()
             updateTimerUi(fromTick = false)
             updateFlashlightButtonStyle()
         }
+        applyAodScreenBrightness()
 
-        val targetF = if (open) 1f else 0f
+        val targetP = clamped.toFloat()
+        stageAnimator?.cancel()
         if (!animate) {
-            applyFocusDeckTransition(targetF)
+            applyStageVisuals(targetP)
+            if (prevStage != clamped) {
+                showStageDotsTemporarily(targetP, autoHide = true)
+            }
             return
         }
 
-        val startF = if (focusDeckView.visibility == View.VISIBLE) focusDeckView.alpha else (if (open) 0f else 1f)
-        android.animation.ValueAnimator.ofFloat(startF, targetF).apply {
-            duration = 210L
+        val startP = stageProgress
+        showStageDotsTemporarily(targetP, autoHide = true)
+        stageAnimator = android.animation.ValueAnimator.ofFloat(startP, targetP).apply {
+            duration = 230L
             interpolator = DecelerateInterpolator(2.2f)
             addUpdateListener { anim ->
-                applyFocusDeckTransition(anim.animatedValue as Float)
+                applyStageVisuals(anim.animatedValue as Float)
             }
             start()
+        }
+    }
+
+    private fun applyAodScreenBrightness() {
+        val lp = window.attributes
+        val targetBrightness = if (currentStage == 1 && prefs.aodAutoDim) {
+            if (prefs.isNightEffective()) 0.08f else 0.14f
+        } else {
+            WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }
+        if (lp.screenBrightness != targetBrightness) {
+            lp.screenBrightness = targetBrightness
+            window.attributes = lp
+        }
+    }
+
+    private fun restoreDefaultScreenBrightness() {
+        val lp = window.attributes
+        if (lp.screenBrightness != WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
+            lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            window.attributes = lp
         }
     }
 
@@ -2711,11 +3142,14 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        // 1) Kompakte Deck-Kopfzeile: optionaler Wachhalte-Knopf oben links + Titel + Schließen
+        // 1) Kompakte Deck-Kopfzeile (auch wischbar zurück ins Always-On): Wachhalte-Knopf + Titel + Schließen
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, dp(10))
+            setOnTouchListener { _, ev ->
+                handleStageSwipeTouch(ev, fromHeader = false)
+            }
         }
 
         deckWakeIcon = LineIconView(this, IconType.EYE, UiKit.TEXT_MUTED, 17)
@@ -2763,7 +3197,7 @@ class MainActivity : AppCompatActivity() {
                     Gravity.CENTER
                 )
             )
-            setOnClickListener { setFocusDeckOpen(false, animate = true) }
+            setOnClickListener { setStage(0, animate = true) }
         }
 
         headerRow.addView(wakeBtn)
@@ -2986,7 +3420,7 @@ class MainActivity : AppCompatActivity() {
                 setPadding(dp(8), 0, 0, 0)
             })
             setOnClickListener {
-                setFocusDeckOpen(false, animate = false)
+                setStage(0, animate = false)
                 openSearch()
             }
         }
@@ -3082,7 +3516,7 @@ class MainActivity : AppCompatActivity() {
                             if (col == 0) marginEnd = dp(7)
                         }
                         setOnClickListener {
-                            setFocusDeckOpen(false, animate = false)
+                            setStage(0, animate = false)
                             launchWithOptionalPause(entry)
                         }
                         setOnLongClickListener {
@@ -3104,6 +3538,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun showFocusDeckAppsPickerSheet() {
         val apps = allAppsIncludingHidden
+        val labelCounts = apps.groupingBy { it.label.lowercase(Locale.getDefault()) }.eachCount()
+
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(TextView(this).apply {
             text = "Fokus-Deck Apps (max. 6)"
@@ -3125,17 +3561,29 @@ class MainActivity : AppCompatActivity() {
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         for (app in apps) {
+            val isDuplicate = (labelCounts[app.label.lowercase(Locale.getDefault())] ?: 0) > 1
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = UiKit.rippleSelectable(this@MainActivity, 10f)
                 setPadding(dp(10), dp(11), dp(10), dp(11))
             }
-            val nameTv = TextView(this).apply {
+            val textCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            textCol.addView(TextView(this).apply {
                 text = app.label
                 setTextColor(UiKit.TEXT_PRIMARY)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            if (isDuplicate) {
+                textCol.addView(TextView(this).apply {
+                    text = app.packageName
+                    setTextColor(UiKit.TEXT_MUTED)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+                    typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
+                })
             }
             val badgeTv = TextView(this).apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
@@ -3157,7 +3605,7 @@ class MainActivity : AppCompatActivity() {
                 updateBadge()
                 refreshFocusDeckApps()
             }
-            row.addView(nameTv)
+            row.addView(textCol)
             row.addView(badgeTv)
             list.addView(row)
         }
@@ -3189,6 +3637,10 @@ class MainActivity : AppCompatActivity() {
         if (::deckWakeIcon.isInitialized) {
             deckWakeIcon.setTint(if (enabled) palette.accent else UiKit.TEXT_MUTED)
         }
+        if (::aodWakePill.isInitialized) {
+            aodWakePill.visibility = if (enabled) View.VISIBLE else View.GONE
+            aodWakePill.setTextColor(palette.metaText)
+        }
     }
 
     private fun updateFlashlightButtonStyle() {
@@ -3206,11 +3658,14 @@ class MainActivity : AppCompatActivity() {
     private fun updateFocusDeckTheme() {
         if (!::deckWakeIcon.isInitialized) return
         deckWakeIcon.setTint(if (stayAwakeActive) palette.accent else UiKit.TEXT_MUTED)
+        if (::aodWakePill.isInitialized) {
+            aodWakePill.setTextColor(palette.metaText)
+        }
         updateFlashlightButtonStyle()
         if (::deckAppsGrid.isInitialized) refreshFocusDeckApps()
     }
 
-    // --- Offline 1-Tap Timer ---
+    // --- Offline 1-Tap Timer (leichtgewichtig + 3-fach Haptik- & Licht-Signal bei Ablauf) ---
     private fun startOfflineTimer(minutes: Int) {
         val totalMs = minutes * 60_000L
         prefs.timerTotalMs = totalMs
@@ -3244,7 +3699,7 @@ class MainActivity : AppCompatActivity() {
         mainHandler.removeCallbacks(timerTickRunnable)
         batteryBarView.updateTimerProgress(false, 0f)
         updateTimerUi(fromTick = false)
-        updateClockAndPalette(shiftPixels = false)
+        updateClockTextOnly(shiftPixels = false)
     }
 
     private fun isTimerRunningNow(): Boolean = prefs.timerEndEpochMs > System.currentTimeMillis()
@@ -3264,27 +3719,41 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun triggerTimerDoneAlert() {
+        // 3-fach Haptik-Muster (funktioniert komplett ohne extra Berechtigung) + kurzes Aufleuchten der Linie
+        for (delayMs in longArrayOf(0L, 190L, 400L)) {
+            mainHandler.postDelayed({
+                if (!isFinishing && !isDestroyed) {
+                    clockContainer.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    batteryBarView.animate().cancel()
+                    batteryBarView.alpha = 1f
+                    batteryBarView.scaleX = 1.18f
+                    batteryBarView.animate()
+                        .scaleX(1f)
+                        .setDuration(150L)
+                        .start()
+                }
+            }, delayMs)
+        }
+        Toast.makeText(this, "Timer beendet", Toast.LENGTH_LONG).show()
+    }
+
     private fun updateTimerUi(fromTick: Boolean) {
         val endMs = prefs.timerEndEpochMs
-        val pausedMs = prefs.timerPausedRemainMs
         val totalMs = prefs.timerTotalMs
 
         if (endMs > 0L && System.currentTimeMillis() >= endMs) {
-            // Timer abgelaufen!
             prefs.clearTimer()
             batteryBarView.updateTimerProgress(false, 0f)
             if (fromTick) {
-                if (prefs.hapticFeedback) {
-                    clockContainer.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                }
-                Toast.makeText(this, "Timer beendet", Toast.LENGTH_LONG).show()
+                triggerTimerDoneAlert()
             }
             if (::deckTimerDisplay.isInitialized) {
                 deckTimerDisplay.text = "Fertig"
                 deckTimerDisplay.setTextColor(palette.accent)
                 deckTimerControls.visibility = View.GONE
             }
-            updateClockAndPalette(shiftPixels = false)
+            updateClockTextOnly(shiftPixels = false)
             return
         }
 
@@ -3301,11 +3770,10 @@ class MainActivity : AppCompatActivity() {
                 deckTimerControls.visibility = View.VISIBLE
                 deckTimerPauseBtn.text = if (endMs > 0L) "Pause" else "Weiter"
             }
-            // Aktualisiere auch die Header-Meta-Zeile live im Sekundentakt
             val currentText = metaTextView.text?.toString().orEmpty()
             val formatted = formatDurationMmSs(remainMs)
             if (!currentText.contains(formatted)) {
-                updateClockAndPalette(shiftPixels = false)
+                updateClockTextOnly(shiftPixels = false)
             }
         } else {
             batteryBarView.updateTimerProgress(false, 0f)

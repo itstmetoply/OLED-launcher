@@ -193,8 +193,25 @@ class AlphabetScrubberView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        animRunning = false
-        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        resetGesture()
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (!hasWindowFocus && (isScrubbing || animRunning)) {
+            resetGesture()
+            onScrubStateChanged?.invoke(false, false)
+            onWaveFrame?.invoke(0f, 0f, 0f, touchXSpring.value, touchYSpring.value, false)
+        }
+    }
+
+    override fun onCancelPendingInputEvents() {
+        super.onCancelPendingInputEvents()
+        if (isScrubbing || animRunning) {
+            resetGesture()
+            onScrubStateChanged?.invoke(false, false)
+            onWaveFrame?.invoke(0f, 0f, 0f, touchXSpring.value, touchYSpring.value, false)
+        }
     }
 
     override fun onDraw(canvas: Canvas) {

@@ -70,6 +70,11 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getInt(KEY_SWIPE_DEADZONE_DP, 34).coerceIn(20, 56)
         set(value) = prefs.edit().putInt(KEY_SWIPE_DEADZONE_DP, value.coerceIn(20, 56)).apply()
 
+    // Pure Always-On (Stufe 2): Helligkeit automatisch sanft herunterdimmen
+    var aodAutoDim: Boolean
+        get() = prefs.getBoolean(KEY_AOD_AUTO_DIM, true)
+        set(value) = prefs.edit().putBoolean(KEY_AOD_AUTO_DIM, value).apply()
+
     // Fokus-Deck: Lokales Offline-Notizfeld
     var quickNote: String
         get() = prefs.getString(KEY_QUICK_NOTE, "") ?: ""
@@ -415,7 +420,7 @@ class LauncherPrefs(context: Context) {
     // --- JSON-Backup ---
     fun exportToJson(): String {
         val root = JSONObject()
-        root.put("version", 9)
+        root.put("version", 10)
         root.put("showClock", showClock)
         root.put("clockStyle", clockStyle)
         root.put("zenMode", zenMode)
@@ -437,6 +442,7 @@ class LauncherPrefs(context: Context) {
         root.put("leftHandedMode", leftHandedMode)
         root.put("magnetSensitivity", magnetSensitivity)
         root.put("swipeDeadzoneDp", swipeDeadzoneDp)
+        root.put("aodAutoDim", aodAutoDim)
         root.put("quickNote", quickNote)
         root.put("touchGlowEnabled", touchGlowEnabled)
         root.put("blurEnabled", blurEnabled)
@@ -513,6 +519,7 @@ class LauncherPrefs(context: Context) {
             if (root.has("leftHandedMode")) editor.putBoolean(KEY_LEFT_HANDED, root.getBoolean("leftHandedMode"))
             if (root.has("magnetSensitivity")) editor.putInt(KEY_MAGNET_SENSITIVITY, root.getInt("magnetSensitivity").coerceIn(0, 2))
             if (root.has("swipeDeadzoneDp")) editor.putInt(KEY_SWIPE_DEADZONE_DP, root.getInt("swipeDeadzoneDp").coerceIn(20, 56))
+            if (root.has("aodAutoDim")) editor.putBoolean(KEY_AOD_AUTO_DIM, root.getBoolean("aodAutoDim"))
             if (root.has("quickNote")) editor.putString(KEY_QUICK_NOTE, root.getString("quickNote"))
             if (root.has("touchGlowEnabled")) editor.putBoolean(KEY_TOUCH_GLOW, root.getBoolean("touchGlowEnabled"))
             if (root.has("blurEnabled")) editor.putBoolean(KEY_BLUR_ENABLED, root.getBoolean("blurEnabled"))
@@ -593,11 +600,13 @@ class LauncherPrefs(context: Context) {
         const val ACTION_CYCLE_MODE = "__action_cycle_mode__"
         const val ACTION_SEARCH = "__action_search__"
         const val ACTION_FOCUS_DECK = "__action_focus_deck__"
+        const val ACTION_PURE_AOD = "__action_pure_aod__"
 
         val BUILTIN_ACTIONS: List<Pair<String, String>> = listOf(
             ACTION_FLASHLIGHT to "Aktion: Taschenlampe an/aus",
             ACTION_CYCLE_MODE to "Aktion: Modus wechseln (Alltag / Fokus / Nacht)",
             ACTION_SEARCH to "Aktion: App-Suche öffnen",
+            ACTION_PURE_AOD to "Aktion: Pure Always-On öffnen",
             ACTION_FOCUS_DECK to "Aktion: Fokus- & Utility-Deck öffnen"
         )
 
@@ -655,6 +664,7 @@ class LauncherPrefs(context: Context) {
         private const val KEY_NOTIF_DOT_APPS = "notif_dot_on_apps"
         private const val KEY_MAGNET_SENSITIVITY = "magnet_sensitivity"
         private const val KEY_SWIPE_DEADZONE_DP = "swipe_deadzone_dp"
+        private const val KEY_AOD_AUTO_DIM = "aod_auto_dim"
         private const val KEY_QUICK_NOTE = "focus_quick_note"
         private const val KEY_TIMER_END_MS = "focus_timer_end_ms"
         private const val KEY_TIMER_TOTAL_MS = "focus_timer_total_ms"
