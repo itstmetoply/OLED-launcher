@@ -75,6 +75,20 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_AOD_AUTO_DIM, true)
         set(value) = prefs.edit().putBoolean(KEY_AOD_AUTO_DIM, value).apply()
 
+    // Android 14/15 Freeze-Watchdog (erkennt blockiertes ViewRootImpl.performDraw & heilt automatisch)
+    var freezeWatchdogEnabled: Boolean
+        get() = prefs.getBoolean(KEY_FREEZE_WATCHDOG, true)
+        set(value) = prefs.edit().putBoolean(KEY_FREEZE_WATCHDOG, value).apply()
+
+    // Optionaler harter Refresh bei jeder Rückkehr aus einer anderen App auf den Home-Screen
+    var refreshOnHomeReturn: Boolean
+        get() = prefs.getBoolean(KEY_REFRESH_ON_HOME, false)
+        set(value) = prefs.edit().putBoolean(KEY_REFRESH_ON_HOME, value).apply()
+
+    var lastProcessHealEpochMs: Long
+        get() = prefs.getLong(KEY_LAST_PROCESS_HEAL_MS, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_PROCESS_HEAL_MS, value).apply()
+
     // Fokus-Deck: Lokales Offline-Notizfeld
     var quickNote: String
         get() = prefs.getString(KEY_QUICK_NOTE, "") ?: ""
@@ -420,7 +434,7 @@ class LauncherPrefs(context: Context) {
     // --- JSON-Backup ---
     fun exportToJson(): String {
         val root = JSONObject()
-        root.put("version", 10)
+        root.put("version", 11)
         root.put("showClock", showClock)
         root.put("clockStyle", clockStyle)
         root.put("zenMode", zenMode)
@@ -443,6 +457,8 @@ class LauncherPrefs(context: Context) {
         root.put("magnetSensitivity", magnetSensitivity)
         root.put("swipeDeadzoneDp", swipeDeadzoneDp)
         root.put("aodAutoDim", aodAutoDim)
+        root.put("freezeWatchdogEnabled", freezeWatchdogEnabled)
+        root.put("refreshOnHomeReturn", refreshOnHomeReturn)
         root.put("quickNote", quickNote)
         root.put("touchGlowEnabled", touchGlowEnabled)
         root.put("blurEnabled", blurEnabled)
@@ -520,6 +536,8 @@ class LauncherPrefs(context: Context) {
             if (root.has("magnetSensitivity")) editor.putInt(KEY_MAGNET_SENSITIVITY, root.getInt("magnetSensitivity").coerceIn(0, 2))
             if (root.has("swipeDeadzoneDp")) editor.putInt(KEY_SWIPE_DEADZONE_DP, root.getInt("swipeDeadzoneDp").coerceIn(20, 56))
             if (root.has("aodAutoDim")) editor.putBoolean(KEY_AOD_AUTO_DIM, root.getBoolean("aodAutoDim"))
+            if (root.has("freezeWatchdogEnabled")) editor.putBoolean(KEY_FREEZE_WATCHDOG, root.getBoolean("freezeWatchdogEnabled"))
+            if (root.has("refreshOnHomeReturn")) editor.putBoolean(KEY_REFRESH_ON_HOME, root.getBoolean("refreshOnHomeReturn"))
             if (root.has("quickNote")) editor.putString(KEY_QUICK_NOTE, root.getString("quickNote"))
             if (root.has("touchGlowEnabled")) editor.putBoolean(KEY_TOUCH_GLOW, root.getBoolean("touchGlowEnabled"))
             if (root.has("blurEnabled")) editor.putBoolean(KEY_BLUR_ENABLED, root.getBoolean("blurEnabled"))
@@ -665,6 +683,9 @@ class LauncherPrefs(context: Context) {
         private const val KEY_MAGNET_SENSITIVITY = "magnet_sensitivity"
         private const val KEY_SWIPE_DEADZONE_DP = "swipe_deadzone_dp"
         private const val KEY_AOD_AUTO_DIM = "aod_auto_dim"
+        private const val KEY_FREEZE_WATCHDOG = "freeze_watchdog_enabled"
+        private const val KEY_REFRESH_ON_HOME = "refresh_on_home_return"
+        private const val KEY_LAST_PROCESS_HEAL_MS = "last_process_heal_epoch_ms"
         private const val KEY_QUICK_NOTE = "focus_quick_note"
         private const val KEY_TIMER_END_MS = "focus_timer_end_ms"
         private const val KEY_TIMER_TOTAL_MS = "focus_timer_total_ms"

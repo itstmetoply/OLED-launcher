@@ -15,8 +15,14 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.os.Process
+import android.view.Display
+import android.view.ViewTreeObserver
 import android.provider.AlarmClock
 import android.provider.Settings
 import android.text.Editable
@@ -87,6 +93,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var focusDeckView: LinearLayout
     private lateinit var stageDotsRow: LinearLayout
     private val stageDotViews = mutableListOf<View>()
+    private lateinit var drawHeartbeatView: View
     private lateinit var deckTimerDisplay: TextView
     private lateinit var deckTimerControls: LinearLayout
     private lateinit var deckTimerPauseBtn: TextView
@@ -163,6 +170,34 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 .start()
+        }
+    }
+
+    // --- Android 14/15 ViewRootImpl screen_off Freeze-Watchdog ---
+    private val instanceId: Int = ++nextInstanceId
+    private var isActivityResumed: Boolean = false
+    private var stoppedSinceLastStart: Boolean = false
+    private var drawFrameCounter: Long = 0L
+    private var lastDrawUptimeMs: Long = 0L
+    private var watchdogArmed: Boolean = false
+    private var watchdogBaselineFrame: Long = 0L
+    private var hasRestoredPendingState: Boolean = false
+    private var drawListenerAttached: Boolean = false
+
+    private val globalDrawListener = ViewTreeObserver.OnDrawListener {
+        onFrameRendered()
+    }
+
+    private val renderWatchdogRunnable = Runnable {
+        watchdogArmed = false
+        checkRenderFreezeAndRecover()
+    }
+
+    private val screenWakeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (isActivityResumed && !isFinishing && !isDestroyed) {
+                armRenderWatchdog(delayMs = 240L)
+            }
         }
     }
     private var suppressNoteWatcher: Boolean = false
@@ -287,12 +322,28 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        if (pendingRestoreStage in 0..2) {
+            currentStage = pendingRestoreStage
+            stageProgress = currentStage.toFloat()
+            pendingRestoreStage = -1
+        }
+        try {
+            window.decorView.viewTreeObserver.addOnDrawListener(globalDrawListener)
+            drawListenerAttached = true
+        } catch (_: Exception) {
+        }
+
         registerSystemReceivers()
         OledNotificationService.addListener(notifListener)
         updateClockAndPalette(shiftPixels = false)
         updateNotificationSummary()
         reloadApps()
         maybeAskDefaultLauncherOnce()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        stoppedSinceLastStart = true
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -312,6 +363,7 @@ class MainActivity : AppCompatActivity() {
         listView.requestDisallowInterceptTouchEvent(false)
         listView.smoothScrollBy(0, 0)
         applyListTransforms()
+        armRenderWatchdog(delayMs = 200L)
     }
 
     override fun onResume() {
@@ -357,12 +409,25 @@ class MainActivity : AppCompatActivity() {
         updateFlashlightButtonStyle()
         reloadApps()
 
+        isActivityResumed = true
+        val returningFromBackground = stoppedSinceLastStart
+        stoppedSinceLastStart = false
+
         mainColumn.alpha = 0.90f
         mainColumn.animate()
             .alpha(1f)
             .setDuration(140L)
             .setInterpolator(DecelerateInterpolator())
             .start()
+
+        if (returningFromBackground && prefs.refreshOnHomeReturn) {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastHardRecoverUptimeMs >= 1500L) {
+                mainHandler.post { triggerFreshWindowRestart(isFreezeRecovery = false) }
+                return
+            }
+        }
+        armRenderWatchdog(delayMs = 240L)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -371,11 +436,16 @@ class MainActivity : AppCompatActivity() {
             UiKit.applyOledSystemBars(this, prefs.hideStatusBar, prefs.hideNavBar, adjustNothing = true)
             syncImeAndScrubberVisibility()
             applyListTransforms()
+            armRenderWatchdog(delayMs = 220L)
+        } else {
+            cancelRenderWatchdog()
         }
     }
 
     override fun onPause() {
         super.onPause()
+        isActivityResumed = false
+        cancelRenderWatchdog()
         OledNotificationService.removeListener(notifListener)
         swayLoopRunning = false
         Choreographer.getInstance().removeFrameCallback(swayFrameCallback)
@@ -418,8 +488,14 @@ class MainActivity : AppCompatActivity() {
         mainHandler.removeCallbacks(rehideSystemBarsRunnable)
         mainHandler.removeCallbacks(hideStageDotsRunnable)
         Choreographer.getInstance().removeFrameCallback(swayFrameCallback)
+        cancelRenderWatchdog()
+        if (drawListenerAttached) {
+            try { window.decorView.viewTreeObserver.removeOnDrawListener(globalDrawListener) } catch (_: Exception) {}
+            drawListenerAttached = false
+        }
         try { unregisterReceiver(timeReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(packageReceiver) } catch (_: Exception) {}
+        try { unregisterReceiver(screenWakeReceiver) } catch (_: Exception) {}
         executor.shutdownNow()
     }
 
@@ -429,6 +505,12 @@ class MainActivity : AppCompatActivity() {
                 touchGlowView.onGlobalTouch(ev)
             } else {
                 touchGlowView.clear()
+            }
+        }
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN && isActivityResumed && !watchdogArmed) {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastDrawUptimeMs > 250L) {
+                armRenderWatchdog(delayMs = 170L)
             }
         }
         return super.dispatchTouchEvent(ev)
@@ -628,6 +710,14 @@ class MainActivity : AppCompatActivity() {
         adapter.notifyDataSetChanged()
         if (::deckAppsGrid.isInitialized) {
             refreshFocusDeckApps()
+        }
+        if (!hasRestoredPendingState && pendingRestorePos >= 0 && rows.isNotEmpty()) {
+            hasRestoredPendingState = true
+            val pos = pendingRestorePos.coerceIn(0, rows.lastIndex)
+            val top = pendingRestoreTop
+            pendingRestorePos = -1
+            pendingRestoreTop = 0
+            listView.setSelectionFromTop(pos, top)
         }
         listView.post { applyListTransforms() }
     }
@@ -1224,8 +1314,23 @@ class MainActivity : AppCompatActivity() {
         root.addView(mainColumn)
         root.addView(touchGlowView)
         root.addView(topStatusScrim)
+        drawHeartbeatView = object : View(this) {
+            private val probePaint = Paint().apply { color = Color.BLACK }
+            init {
+                setWillNotDraw(false)
+                isClickable = false
+                isFocusable = false
+                layoutParams = FrameLayout.LayoutParams(2, 2, Gravity.TOP or Gravity.START)
+            }
+            override fun onDraw(canvas: Canvas) {
+                canvas.drawRect(0f, 0f, 1f, 1f, probePaint)
+                onFrameRendered()
+            }
+        }
+
         root.addView(bottomNavScrim)
         root.addView(stageDotsRow)
+        root.addView(drawHeartbeatView)
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
@@ -2360,14 +2465,21 @@ class MainActivity : AppCompatActivity() {
             addDataScheme("package")
         }
 
+        val screenFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(timeReceiver, timeFilter, Context.RECEIVER_NOT_EXPORTED)
             registerReceiver(packageReceiver, pkgFilter, Context.RECEIVER_NOT_EXPORTED)
+            registerReceiver(screenWakeReceiver, screenFilter, Context.RECEIVER_NOT_EXPORTED)
         } else {
             @Suppress("DEPRECATION")
             registerReceiver(timeReceiver, timeFilter)
             @Suppress("DEPRECATION")
             registerReceiver(packageReceiver, pkgFilter)
+            @Suppress("DEPRECATION")
+            registerReceiver(screenWakeReceiver, screenFilter)
         }
     }
 
@@ -3790,6 +3902,120 @@ class MainActivity : AppCompatActivity() {
         val mins = totalSec / 60L
         val secs = totalSec % 60L
         return String.format(Locale.getDefault(), "%02d:%02d", mins, secs)
+    }
+
+    // -----------------------------------------------------------------------
+    // ANDROID 14/15 FREEZE-WATCHDOG (ViewRootImpl screen_off Selbstheilung)
+    // -----------------------------------------------------------------------
+    private fun onFrameRendered() {
+        drawFrameCounter++
+        lastDrawUptimeMs = android.os.SystemClock.uptimeMillis()
+        if (consecutiveFreezeHeals > 0) {
+            consecutiveFreezeHeals = 0
+            lastFrozenInstanceId = -1
+        }
+    }
+
+    private fun isDisplayActuallyOn(): Boolean {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (pm != null && !pm.isInteractive) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val st = try { display?.state } catch (_: Exception) { null }
+            if (st != null && st != Display.STATE_ON) return false
+        }
+        return true
+    }
+
+    private fun cancelRenderWatchdog() {
+        watchdogArmed = false
+        mainHandler.removeCallbacks(renderWatchdogRunnable)
+    }
+
+    private fun armRenderWatchdog(delayMs: Long) {
+        if (!::prefs.isInitialized || !prefs.freezeWatchdogEnabled) return
+        if (!isActivityResumed || isFinishing || isDestroyed) return
+        if (!isDisplayActuallyOn()) return
+
+        mainHandler.removeCallbacks(renderWatchdogRunnable)
+        watchdogBaselineFrame = drawFrameCounter
+        watchdogArmed = true
+
+        // Echten Frame-Render erzwingen: bei gesundem ViewRootImpl feuert onDraw in 8–16 ms;
+        // bei eingefrorenem ViewRootImpl (mLastPerformDrawFailedReason=screen_off) bleibt drawFrameCounter stehen!
+        if (::drawHeartbeatView.isInitialized) {
+            drawHeartbeatView.invalidate()
+        }
+        if (::mainColumn.isInitialized) {
+            mainColumn.invalidate()
+        }
+        window.decorView.postInvalidateOnAnimation()
+
+        mainHandler.postDelayed(renderWatchdogRunnable, delayMs)
+    }
+
+    private fun checkRenderFreezeAndRecover() {
+        if (!isActivityResumed || !hasWindowFocus() || isFinishing || isDestroyed) return
+        if (!isDisplayActuallyOn()) return
+
+        // Gesund: mindestens ein echter Frame wurde gezeichnet!
+        if (drawFrameCounter > watchdogBaselineFrame) return
+
+        val nowUptime = android.os.SystemClock.uptimeMillis()
+        if (nowUptime - lastHardRecoverUptimeMs < 1800L) return
+
+        // Wenn Tier 1 (CLEAR_TASK) dieselbe Activity-Instanz trotz Freeze wiederverwendet hat -> Tier 2 (sauberer Prozess-Neustart)
+        if (lastFrozenInstanceId == instanceId && consecutiveFreezeHeals >= 1) {
+            val nowEpoch = System.currentTimeMillis()
+            if (nowEpoch - prefs.lastProcessHealEpochMs >= 10_000L) {
+                prefs.lastProcessHealEpochMs = nowEpoch
+                Process.killProcess(Process.myPid())
+            }
+            return
+        }
+
+        if (consecutiveFreezeHeals >= 3) return
+        consecutiveFreezeHeals++
+        lastFrozenInstanceId = instanceId
+        triggerFreshWindowRestart(isFreezeRecovery = true)
+    }
+
+    private fun triggerFreshWindowRestart(isFreezeRecovery: Boolean) {
+        lastHardRecoverUptimeMs = android.os.SystemClock.uptimeMillis()
+
+        // Scroll-Position & aktuelle Stufe über den Neustart hinweg nahtlos behalten
+        if (::listView.isInitialized && listView.childCount > 0) {
+            pendingRestorePos = listView.firstVisiblePosition
+            pendingRestoreTop = listView.getChildAt(0).top - listView.paddingTop
+        }
+        pendingRestoreStage = if (isFreezeRecovery) currentStage else 0
+
+        val restartIntent = Intent(this, MainActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION
+            )
+        }
+        try {
+            startActivity(restartIntent)
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+            finish()
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        } catch (_: Exception) {
+            recreate()
+        }
+    }
+
+    companion object {
+        private var nextInstanceId: Int = 0
+        private var lastHardRecoverUptimeMs: Long = 0L
+        private var consecutiveFreezeHeals: Int = 0
+        private var lastFrozenInstanceId: Int = -1
+        private var pendingRestorePos: Int = -1
+        private var pendingRestoreTop: Int = 0
+        private var pendingRestoreStage: Int = -1
     }
 
     private fun dp(value: Int): Int = UiKit.dp(this, value)

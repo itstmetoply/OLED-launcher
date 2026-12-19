@@ -30,7 +30,7 @@ import androidx.core.view.WindowInsetsCompat
 class SettingsActivity : AppCompatActivity() {
 
     private enum class Page(val title: String, val subtitle: String) {
-        HUB("Einstellungen", "OLED LAUNCHER · V6.2"),
+        HUB("Einstellungen", "OLED LAUNCHER · V6.3"),
         AOD("Always-On & Uhr", "UHR · LICHTSTÄRKE · 3D-TROMMEL"),
         DESIGN("Design & Typografie", "FARBEN · SCHRIFT · EFFEKTE"),
         CONTROL("Bedienung & Linkshänder", "EINHAND · MAGNET · GESTEN"),
@@ -1076,6 +1076,41 @@ class SettingsActivity : AppCompatActivity() {
             "Aktiviert diesen Launcher dauerhaft für die Home-Taste."
         ) { requestDefaultLauncher() }
         sysCard.addView(homeActionRow)
+        sysCard.addView(createInnerDivider())
+
+        sysCard.addView(
+            createToggleRow(
+                "Anti-Freeze-Watchdog (Android 14/15)",
+                "Erkennt den Android-„screen_off“-Render-Freeze automatisch in ~200 ms und baut das Fenster unmerklich neu auf.",
+                prefs.freezeWatchdogEnabled
+            ) { prefs.freezeWatchdogEnabled = it }
+        )
+        sysCard.addView(createInnerDivider())
+
+        sysCard.addView(
+            createToggleRow(
+                "Harter Refresh bei jeder Home-Rückkehr",
+                "Erzwingt nach App-Wechseln immer ein frisches Fenster (nur nötig, falls der Watchdog allein nicht reicht).",
+                prefs.refreshOnHomeReturn
+            ) { prefs.refreshOnHomeReturn = it }
+        )
+        sysCard.addView(createInnerDivider())
+
+        val (reloadLauncherRow, _) = createActionRow(
+            "Launcher-Fenster jetzt neu laden",
+            "Erzeugt sofort ein frisches Startbildschirm-Fenster."
+        ) {
+            val restart = Intent(this, MainActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                        Intent.FLAG_ACTIVITY_NO_ANIMATION
+                )
+            }
+            startActivity(restart)
+            finish()
+        }
+        sysCard.addView(reloadLauncherRow)
         container.addView(sysCard)
     }
 
