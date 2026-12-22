@@ -19,11 +19,43 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Cache Debug Keystore
+      - name: Restore Cached Debug Keystore (Fallback)
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
           key: oled-launcher-debug-keystore-v1
+
+      - name: Ensure Permanent Fixed Debug Keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          mkdir -p ~/.android
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | tr -d '\n\r ' | base64 -d > ~/.android/debug.keystore
+            echo "HAS_SECRET=true" >> "$GITHUB_ENV"
+            echo "Fester Keystore aus GitHub Secret DEBUG_KEYSTORE_B64 geladen."
+          else
+            if [ ! -f ~/.android/debug.keystore ]; then
+              keytool -genkey -v \
+                -keystore ~/.android/debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            base64 -w 0 ~/.android/debug.keystore > debug_keystore_b64.txt
+            echo "HAS_SECRET=false" >> "$GITHUB_ENV"
+            echo "Keystore fuer einmaliges GitHub Secret exportiert."
+          fi
+
+      - name: Upload One-Time Keystore Secret Text (until Secret is saved)
+        if: env.HAS_SECRET != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Keystore-Secret-Einmalig
+          path: debug_keystore_b64.txt
+          retention-days: 1
 
       - name: Download Open-Source Fonts (Space Grotesk, JetBrains Mono, Newsreader)
         run: |
