@@ -30,7 +30,7 @@ import androidx.core.view.WindowInsetsCompat
 class SettingsActivity : AppCompatActivity() {
 
     private enum class Page(val title: String, val subtitle: String) {
-        HUB("Einstellungen", "OLED LAUNCHER · V6.3"),
+        HUB("Einstellungen", "OLED LAUNCHER · V6.4"),
         AOD("Always-On & Uhr", "UHR · LICHTSTÄRKE · 3D-TROMMEL"),
         DESIGN("Design & Typografie", "FARBEN · SCHRIFT · EFFEKTE"),
         CONTROL("Bedienung & Linkshänder", "EINHAND · MAGNET · GESTEN"),
@@ -69,6 +69,8 @@ class SettingsActivity : AppCompatActivity() {
     private var clockDoubleTapSubtitle: TextView? = null
     private var notifStatusTitle: TextView? = null
     private var notifStatusSubtitle: TextView? = null
+    private var usageStatusTitle: TextView? = null
+    private var usageStatusSubtitle: TextView? = null
 
     private val accentSwitches = mutableListOf<OledSwitchView>()
     private val accentSliders = mutableListOf<SeekBar>()
@@ -77,6 +79,7 @@ class SettingsActivity : AppCompatActivity() {
     private val clockChipViews = mutableListOf<Pair<Int, TextView>>()
     private val modeChipViews = mutableListOf<Pair<Int, TextView>>()
     private val magnetChipViews = mutableListOf<Pair<Int, TextView>>()
+    private val screenTimeRangeChips = mutableListOf<Pair<Int, TextView>>()
 
     private val roleLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
@@ -135,7 +138,7 @@ class SettingsActivity : AppCompatActivity() {
         super.onResume()
         UiKit.applyOledSystemBars(this, prefs.hideStatusBar, prefs.hideNavBar)
         if (::pageContent.isInitialized) {
-            if (currentPage == Page.HUB || currentPage == Page.NOTIF) {
+            if (currentPage == Page.HUB || currentPage == Page.NOTIF || currentPage == Page.MODES) {
                 renderPage(currentPage, animate = false)
             } else {
                 refreshDynamicUi()
@@ -254,6 +257,8 @@ class SettingsActivity : AppCompatActivity() {
         clockDoubleTapSubtitle = null
         notifStatusTitle = null
         notifStatusSubtitle = null
+        usageStatusTitle = null
+        usageStatusSubtitle = null
         accentSwitches.clear()
         accentSliders.clear()
         swatchViews.clear()
@@ -261,6 +266,7 @@ class SettingsActivity : AppCompatActivity() {
         clockChipViews.clear()
         modeChipViews.clear()
         magnetChipViews.clear()
+        screenTimeRangeChips.clear()
     }
 
     private fun renderPage(page: Page, animate: Boolean) {
@@ -386,7 +392,12 @@ class SettingsActivity : AppCompatActivity() {
         })
         catCard.addView(createInnerDivider())
 
-        val modeSummary = "${prefs.modeDisplayName()} · Nacht-Plan ${if (prefs.autoNightEnabled) "An" else "Aus"} · Bremse ${prefs.pauseSeconds}s"
+        val stStatus = when {
+            !prefs.showScreenTime -> "Aus"
+            UsageTimeHelper.hasUsageAccess(this) -> "An"
+            else -> "Zugriff fehlt"
+        }
+        val modeSummary = "${prefs.modeDisplayName()} · Bildschirmzeit $stStatus · Bremse ${prefs.pauseSeconds}s"
         catCard.addView(createCategoryRow(IconType.MOON, "Modi & Achtsamkeit", modeSummary) {
             renderPage(Page.MODES, animate = true)
         })
@@ -957,6 +968,95 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun buildModesPage(container: LinearLayout) {
+        container.addView(createSectionLabel("BILDSCHIRMZEIT (OFFLINE)"))
+        val usageCard = createCard()
+
+        val (usageRow, usageSub, usageTitle) = createActionRowWithTitle(
+            "Nutzungsdatenzugriff",
+            ""
+        ) {
+            try {
+                startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            } catch (_: Exception) {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            }
+        }
+        usageStatusTitle = usageTitle
+        usageStatusSubtitle = usageSub
+        usageCard.addView(usageRow)
+        usageCard.addView(createInnerDivider())
+
+        if (!UsageTimeHelper.hasUsageAccess(this)) {
+            val (usageAppInfoRow, _) = createActionRow(
+                "Falls ausgegraut: App-Info öffnen",
+                "Auf HyperOS/Android 13+ hier einmalig „Eingeschränkte Einstellungen zulassen“ aktivieren."
+            ) {
+                try {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                } catch (_: Exception) {
+                    startActivity(Intent(Settings.ACTION_SETTINGS))
+                }
+            }
+            usageCard.addView(usageAppInfoRow)
+            usageCard.addView(createInnerDivider())
+        }
+
+        usageCard.addView(
+            createToggleRow(
+                "Bildschirmzeit neben App-Namen",
+                "Zeigt Stunden & Minuten dezent direkt neben jeder App (z. B. 42m oder 1h 15m).",
+                prefs.showScreenTime
+            ) {
+                prefs.showScreenTime = it
+                refreshDynamicUi()
+            }
+        )
+        usageCard.addView(createInnerDivider())
+
+        val rangeBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+        rangeBox.addView(createRowTitle("Zeitraum"))
+        rangeBox.addView(createRowSubtitle("Heute (ab 00:00 Uhr) oder die letzten 7 Tage zusammen."))
+        val rangeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(12), 0, dp(2))
+        }
+        for ((id, label) in UiKit.SCREEN_TIME_RANGE_OPTIONS) {
+            val chip = TextView(this).apply {
+                text = label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = UiKit.monoTypeface(this@SettingsActivity, bold = false)
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(8) }
+                setOnClickListener {
+                    prefs.screenTimeRange = id
+                    refreshDynamicUi()
+                }
+            }
+            screenTimeRangeChips.add(id to chip)
+            rangeRow.addView(chip)
+        }
+        rangeBox.addView(rangeRow)
+        usageCard.addView(rangeBox)
+        usageCard.addView(createInnerDivider())
+
+        usageCard.addView(
+            createSliderRow(
+                title = "Erst anzeigen ab",
+                subtitle = "Blendet winzige Zeiten darunter aus, damit die Liste ruhig bleibt.",
+                min = 1,
+                max = 30,
+                initial = prefs.screenTimeMinMinutes,
+                unit = "min"
+            ) { prefs.screenTimeMinMinutes = it }
+        )
+        container.addView(usageCard)
+
         container.addView(createSectionLabel("NACHT, AKKU & ANKER"))
         val modeCard = createCard()
 
@@ -1241,6 +1341,21 @@ class SettingsActivity : AppCompatActivity() {
         updateChips(clockChipViews, prefs.clockStyle, accent)
         updateChips(modeChipViews, prefs.activeMode, accent)
         updateChips(magnetChipViews, prefs.magnetSensitivity, accent)
+        updateChips(screenTimeRangeChips, prefs.screenTimeRange, accent)
+
+        if (usageStatusTitle != null && usageStatusSubtitle != null) {
+            val granted = UsageTimeHelper.hasUsageAccess(this)
+            if (granted) {
+                val map = UsageTimeHelper.loadAppUsageMs(this, prefs.screenTimeRange)
+                val totalStr = UsageTimeHelper.formatTotalSummary(map)
+                val rangeName = if (prefs.screenTimeRange == UsageTimeHelper.RANGE_7_DAYS) "7 Tage" else "Heute"
+                usageStatusTitle?.text = "Nutzungsdatenzugriff aktiv"
+                usageStatusSubtitle?.text = "$rangeName gesamt: $totalStr (rein lokal ausgelesen)."
+            } else {
+                usageStatusTitle?.text = "Nutzungsdatenzugriff noch aus"
+                usageStatusSubtitle?.text = "Antippen und in der Systemliste für OLED Launcher freigeben."
+            }
+        }
 
         nightHoursSubtitle?.let {
             val startStr = String.format("%02d:00", prefs.nightStartHour)

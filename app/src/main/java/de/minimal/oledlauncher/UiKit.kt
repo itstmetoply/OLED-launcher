@@ -94,6 +94,11 @@ object UiKit {
         2 to "Direkt"
     )
 
+    val SCREEN_TIME_RANGE_OPTIONS: List<Pair<Int, String>> = listOf(
+        UsageTimeHelper.RANGE_TODAY to "Heute",
+        UsageTimeHelper.RANGE_7_DAYS to "7 Tage"
+    )
+
     /**
      * OLED-Lichtstärken-Staffelung:
      * Die große Uhr bleibt immer der hellste Anker (#FFFFFF),

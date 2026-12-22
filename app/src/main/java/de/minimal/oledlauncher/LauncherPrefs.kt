@@ -89,6 +89,21 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getLong(KEY_LAST_PROCESS_HEAL_MS, 0L)
         set(value) = prefs.edit().putLong(KEY_LAST_PROCESS_HEAL_MS, value).apply()
 
+    // Bildschirmzeit neben App-Namen (rein lokal über UsageStatsManager)
+    var showScreenTime: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_SCREEN_TIME, true)
+        set(value) = prefs.edit().putBoolean(KEY_SHOW_SCREEN_TIME, value).apply()
+
+    // 0 = Heute (ab 00:00), 1 = 7 Tage
+    var screenTimeRange: Int
+        get() = prefs.getInt(KEY_SCREEN_TIME_RANGE, UsageTimeHelper.RANGE_TODAY).coerceIn(0, 1)
+        set(value) = prefs.edit().putInt(KEY_SCREEN_TIME_RANGE, value.coerceIn(0, 1)).apply()
+
+    // Erst anzeigen ab X Minuten (Standard: 1 Min., damit 0m nicht stört)
+    var screenTimeMinMinutes: Int
+        get() = prefs.getInt(KEY_SCREEN_TIME_MIN_MIN, 1).coerceIn(1, 30)
+        set(value) = prefs.edit().putInt(KEY_SCREEN_TIME_MIN_MIN, value.coerceIn(1, 30)).apply()
+
     // Fokus-Deck: Lokales Offline-Notizfeld
     var quickNote: String
         get() = prefs.getString(KEY_QUICK_NOTE, "") ?: ""
@@ -434,7 +449,7 @@ class LauncherPrefs(context: Context) {
     // --- JSON-Backup ---
     fun exportToJson(): String {
         val root = JSONObject()
-        root.put("version", 11)
+        root.put("version", 12)
         root.put("showClock", showClock)
         root.put("clockStyle", clockStyle)
         root.put("zenMode", zenMode)
@@ -459,6 +474,9 @@ class LauncherPrefs(context: Context) {
         root.put("aodAutoDim", aodAutoDim)
         root.put("freezeWatchdogEnabled", freezeWatchdogEnabled)
         root.put("refreshOnHomeReturn", refreshOnHomeReturn)
+        root.put("showScreenTime", showScreenTime)
+        root.put("screenTimeRange", screenTimeRange)
+        root.put("screenTimeMinMinutes", screenTimeMinMinutes)
         root.put("quickNote", quickNote)
         root.put("touchGlowEnabled", touchGlowEnabled)
         root.put("blurEnabled", blurEnabled)
@@ -538,6 +556,9 @@ class LauncherPrefs(context: Context) {
             if (root.has("aodAutoDim")) editor.putBoolean(KEY_AOD_AUTO_DIM, root.getBoolean("aodAutoDim"))
             if (root.has("freezeWatchdogEnabled")) editor.putBoolean(KEY_FREEZE_WATCHDOG, root.getBoolean("freezeWatchdogEnabled"))
             if (root.has("refreshOnHomeReturn")) editor.putBoolean(KEY_REFRESH_ON_HOME, root.getBoolean("refreshOnHomeReturn"))
+            if (root.has("showScreenTime")) editor.putBoolean(KEY_SHOW_SCREEN_TIME, root.getBoolean("showScreenTime"))
+            if (root.has("screenTimeRange")) editor.putInt(KEY_SCREEN_TIME_RANGE, root.getInt("screenTimeRange").coerceIn(0, 1))
+            if (root.has("screenTimeMinMinutes")) editor.putInt(KEY_SCREEN_TIME_MIN_MIN, root.getInt("screenTimeMinMinutes").coerceIn(1, 30))
             if (root.has("quickNote")) editor.putString(KEY_QUICK_NOTE, root.getString("quickNote"))
             if (root.has("touchGlowEnabled")) editor.putBoolean(KEY_TOUCH_GLOW, root.getBoolean("touchGlowEnabled"))
             if (root.has("blurEnabled")) editor.putBoolean(KEY_BLUR_ENABLED, root.getBoolean("blurEnabled"))
@@ -686,6 +707,9 @@ class LauncherPrefs(context: Context) {
         private const val KEY_FREEZE_WATCHDOG = "freeze_watchdog_enabled"
         private const val KEY_REFRESH_ON_HOME = "refresh_on_home_return"
         private const val KEY_LAST_PROCESS_HEAL_MS = "last_process_heal_epoch_ms"
+        private const val KEY_SHOW_SCREEN_TIME = "show_screen_time"
+        private const val KEY_SCREEN_TIME_RANGE = "screen_time_range"
+        private const val KEY_SCREEN_TIME_MIN_MIN = "screen_time_min_minutes"
         private const val KEY_QUICK_NOTE = "focus_quick_note"
         private const val KEY_TIMER_END_MS = "focus_timer_end_ms"
         private const val KEY_TIMER_TOTAL_MS = "focus_timer_total_ms"

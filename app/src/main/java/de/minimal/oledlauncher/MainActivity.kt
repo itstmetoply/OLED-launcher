@@ -31,6 +31,7 @@ import android.text.Spanned
 import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
+import android.text.style.TypefaceSpan
 import android.util.TypedValue
 import android.view.Choreographer
 import android.view.GestureDetector
@@ -215,6 +216,9 @@ class MainActivity : AppCompatActivity() {
     }
     private val notifListener: () -> Unit = { updateNotificationSummary() }
     private var activeNotifPackages: Set<String> = emptySet()
+    private var appUsageFormattedMap: Map<String, String> = emptyMap()
+    private var appUsageRawMsMap: Map<String, Long> = emptyMap()
+    private var lastUsageQueryUptimeMs: Long = 0L
     private var lastNavBarBottomPx: Int = 0
     private var isImeOpen: Boolean = false
 
@@ -337,6 +341,7 @@ class MainActivity : AppCompatActivity() {
         OledNotificationService.addListener(notifListener)
         updateClockAndPalette(shiftPixels = false)
         updateNotificationSummary()
+        refreshScreenTimeAsync(force = true)
         reloadApps()
         maybeAskDefaultLauncherOnce()
     }
@@ -407,6 +412,7 @@ class MainActivity : AppCompatActivity() {
         updateTimerUi(fromTick = false)
         ensureTimerLoopIfNeeded()
         updateFlashlightButtonStyle()
+        refreshScreenTimeAsync(force = true)
         reloadApps()
 
         isActivityResumed = true
@@ -2495,6 +2501,41 @@ class MainActivity : AppCompatActivity() {
         return pct to charging
     }
 
+    private fun refreshScreenTimeAsync(force: Boolean = false) {
+        if (!prefs.showScreenTime) {
+            if (appUsageFormattedMap.isNotEmpty() || appUsageRawMsMap.isNotEmpty()) {
+                appUsageFormattedMap = emptyMap()
+                appUsageRawMsMap = emptyMap()
+                if (::adapter.isInitialized) adapter.notifyDataSetChanged()
+            }
+            return
+        }
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!force && now - lastUsageQueryUptimeMs < 15_000L) return
+        lastUsageQueryUptimeMs = now
+
+        val rangeMode = prefs.screenTimeRange
+        val minMin = prefs.screenTimeMinMinutes
+        executor.execute {
+            val rawMap = UsageTimeHelper.loadAppUsageMs(this, rangeMode)
+            val formatted = HashMap<String, String>()
+            for ((pkg, ms) in rawMap) {
+                val label = UsageTimeHelper.formatDurationShort(ms, minMin)
+                if (label.isNotEmpty()) {
+                    formatted[pkg] = label
+                }
+            }
+            mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                appUsageRawMsMap = rawMap
+                if (formatted != appUsageFormattedMap) {
+                    appUsageFormattedMap = formatted
+                    if (::adapter.isInitialized) adapter.notifyDataSetChanged()
+                }
+            }
+        }
+    }
+
     private fun reloadApps() {
         executor.execute {
             val loadedAll = repository.loadAllApps(includeHidden = true)
@@ -2723,8 +2764,14 @@ class MainActivity : AppCompatActivity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
             typeface = UiKit.typefaceFor(this@MainActivity, prefs.fontStyle, bold = true)
         })
+        val usageMs = appUsageRawMsMap[entry.packageName] ?: 0L
+        val usageStr = UsageTimeHelper.formatDurationShort(usageMs, minMinutes = 1)
+        val rangeTag = if (prefs.screenTimeRange == UsageTimeHelper.RANGE_7_DAYS) "7T" else "heute"
+        val metaParts = mutableListOf(entry.packageName)
+        if (usageStr.isNotEmpty()) metaParts.add("$usageStr $rangeTag")
+        if (count > 0) metaParts.add("${count}× geöffnet")
         content.addView(TextView(this).apply {
-            text = if (count > 0) "${entry.packageName}  ·  ${count}× geöffnet" else entry.packageName
+            text = metaParts.joinToString("  ·  ")
             setTextColor(UiKit.TEXT_MUTED)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = UiKit.monoTypeface(this@MainActivity, bold = false)
@@ -4084,19 +4131,47 @@ class MainActivity : AppCompatActivity() {
                     val hasNotifDot = prefs.notifEnabled &&
                         prefs.notifShowDotOnApps &&
                         activeNotifPackages.contains(row.entry.packageName)
-                    if (hasNotifDot) {
+                    val screenTimeTag = if (prefs.showScreenTime) {
+                        appUsageFormattedMap[row.entry.packageName].orEmpty()
+                    } else {
+                        ""
+                    }
+                    if (hasNotifDot || screenTimeTag.isNotEmpty()) {
                         val ssb = SpannableStringBuilder()
                         if (leftHand) {
-                            ssb.append("●  ")
-                            ssb.setSpan(ForegroundColorSpan(palette.accent), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                            ssb.setSpan(RelativeSizeSpan(0.48f), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            if (screenTimeTag.isNotEmpty()) {
+                                val stStart = ssb.length
+                                ssb.append(screenTimeTag)
+                                val stEnd = ssb.length
+                                ssb.setSpan(ForegroundColorSpan(palette.metaText), stStart, stEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                ssb.setSpan(RelativeSizeSpan(0.56f), stStart, stEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                ssb.setSpan(TypefaceSpan("monospace"), stStart, stEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                ssb.append("  ")
+                            }
+                            if (hasNotifDot) {
+                                val dotStart = ssb.length
+                                ssb.append("●  ")
+                                ssb.setSpan(ForegroundColorSpan(palette.accent), dotStart, dotStart + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                ssb.setSpan(RelativeSizeSpan(0.48f), dotStart, dotStart + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            }
                             ssb.append(row.entry.label)
                         } else {
                             ssb.append(row.entry.label)
-                            val dotStart = ssb.length + 2
-                            ssb.append("  ●")
-                            ssb.setSpan(ForegroundColorSpan(palette.accent), dotStart, dotStart + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                            ssb.setSpan(RelativeSizeSpan(0.48f), dotStart, dotStart + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            if (hasNotifDot) {
+                                val dotStart = ssb.length + 2
+                                ssb.append("  ●")
+                                ssb.setSpan(ForegroundColorSpan(palette.accent), dotStart, dotStart + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                ssb.setSpan(RelativeSizeSpan(0.48f), dotStart, dotStart + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            }
+                            if (screenTimeTag.isNotEmpty()) {
+                                ssb.append("  ")
+                                val stStart = ssb.length
+                                ssb.append(screenTimeTag)
+                                val stEnd = ssb.length
+                                ssb.setSpan(ForegroundColorSpan(palette.metaText), stStart, stEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                ssb.setSpan(RelativeSizeSpan(0.56f), stStart, stEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                ssb.setSpan(TypefaceSpan("monospace"), stStart, stEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            }
                         }
                         tv.text = ssb
                     } else {
